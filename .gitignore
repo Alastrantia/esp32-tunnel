@@ -1,0 +1,8 @@
+# macOS
+.DS_Store
+
+# compiled programs (files without an extension inside step folders)
+/step*/*
+!/step*/*.*
+*.dSYM/
+*.o
