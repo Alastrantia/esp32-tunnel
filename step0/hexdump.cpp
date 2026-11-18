@@ -11,12 +11,37 @@ int main() {
 
     } else {
 
-        printf("geöffnet\n\n");
         
         int16_t b;
-        
+        uint64_t byte_counter = 0;
+        char pack[16];
+    
         while ((b = fgetc(f)) != EOF) {
-            printf("Buchstabe: %c\n in Dezimal: %d\n  in Hex: 0x%02x\n", b, b, b);
+            pack[(byte_counter % 16)] = b;
+
+            /* Prints the location in the file for every pack of 16 bytes and makes a new line for the new pack if it isn't the first one */
+            if ((byte_counter % 16) == 0) {
+                if (byte_counter != 0) {
+                    printf("\n");
+                }
+                printf("%08llx: ", byte_counter);
+            }
+            printf("%02x ", b);
+            
+
+            if (byte_counter % 16 == 15) {
+                printf(" ");
+                for (int i = 0; i < 16; i++) {
+                    printf("%c", pack[i]);
+                }
+            }
+
+            byte_counter++;
+        }
+
+        /* Don't print the end line if nothing was ever outputted */
+        if (byte_counter != 0) {
+            printf("\n");
         }
     }
 
