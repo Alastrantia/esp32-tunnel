@@ -39,6 +39,27 @@ int main() {
             byte_counter++;
         }
 
+        /* is there a last line that isn't exactly 16 bytes? */
+        if (byte_counter % 16 != 0) {
+            int puffer_length = byte_counter % 16;
+            int missing_bytes = 16 - puffer_length;
+            
+            /* 
+            pads up with whitespace first to make sure it's all aligned in the terminal 
+            for every missing byte, print three whitespaces
+            plus one extra as a separator between the text and hex bytes that would also be printed on fully packed rows
+            */
+            printf(" ");
+            for (int i = 0; i < missing_bytes; i++) {
+                printf("   ");
+            }
+
+            for (int i = 0; i < puffer_length; i++) {
+                printf("%c", pack[i]);
+            }
+
+        }
+
         /* Don't print the end line if nothing was ever outputted */
         if (byte_counter != 0) {
             printf("\n");
