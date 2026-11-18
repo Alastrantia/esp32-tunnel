@@ -28,11 +28,17 @@ int main() {
             }
             printf("%02x ", b);
             
-
+            /* print the 16-byte packs as characters at the end of each line*/
             if (byte_counter % 16 == 15) {
                 printf(" ");
                 for (int i = 0; i < 16; i++) {
-                    printf("%c", pack[i]);
+                    /* prints dots for non-ASCII bytes */
+                    if (pack[i] >= 32 && pack[i] <= 126) {
+                        printf("%c", pack[i]);
+                    } else {
+                        printf(".");
+                    }
+                    
                 }
             }
 
@@ -55,7 +61,12 @@ int main() {
             }
 
             for (int i = 0; i < puffer_length; i++) {
-                printf("%c", pack[i]);
+                /* prints dots for non-ASCII bytes */
+                if (pack[i] >= 32 && pack[i] <= 126) {
+                    printf("%c", pack[i]);
+                } else {
+                    printf(".");
+                }
             }
 
         }
