@@ -1,6 +1,5 @@
 #include <cstdio>
 #include <cstdint>
-#include <stdlib.h>
 
 /* DRY version, since character check happens in two places */
 /* prints dots for non-ASCII bytes */
@@ -14,19 +13,19 @@ char show_character(uint8_t data) {
 
 int main(int argc, char *argv[]) {
     if (argc != 2) {
-        printf("Benutzung: ./hexdump <datei>\n");
+        fprintf(stderr, "Benutzung: ./hexdump <datei>\n");
         return 1;
     }
 
     FILE *f = fopen(argv[1], "rb");
 
     if (f == 0) {
-        printf("Fehler: Datei konnte nicht geöffnet werden\n");
+        fprintf(stderr, "Fehler: Datei konnte nicht geöffnet werden\n");
         return 1;
     }
 
 
-    int16_t b;
+    int b;
     uint64_t byte_counter = 0;
     uint8_t pack[16];
 
