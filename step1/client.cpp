@@ -3,6 +3,7 @@
 #include <cstring>
 #include <cstdint>
 #include <cstdio>
+#include <unistd.h>
 
 
 int main() {
@@ -14,25 +15,14 @@ int main() {
     hints.ai_socktype = SOCK_STREAM;
     
     struct addrinfo *res;
-    int err = getaddrinfo("example.com", "80", &hints, &res);
+    int err = getaddrinfo("example.com", "81", &hints, &res);
 
     if (err != 0) {
         fprintf(stderr, "%s\n", gai_strerror(err));
         return 1;
     }
 
-    #if 0
-        /* 
-        ARGH I CANT WRAP MY HEAD AROUND IT
-        so this extracts the pointer to the actual IP address in the response from the server
-        */
-        struct sockaddr_in *ip_addr = (struct sockaddr_in *) (*res).ai_addr;
-        /* now i extract the pointer to the next address too*/
-        struct addrinfo *next_address = (*res).ai_next;
-        /* the next address is also an addrinfo struct, so just repeat this until the next address is NULL*/
-        struct sockaddr_in *ip_addr2 = (struct sockaddr_in *) (*next_address).ai_addr;
-        /* okay now how do i put this in a loop cleanly*/
-    #endif
+
 
     struct addrinfo *next_address = res;
 
@@ -49,6 +39,30 @@ int main() {
         /* address of sin_addr on pointer to ip address gets passed to inet_ntop to print it*/
         printf("%s \n", inet_ntop(AF_INET, &(*ip_addr).sin_addr, ip, sizeof(ip)));
     }
+
+    /* IPv4, TCP, 0 = default protocol*/
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+
+    if (fd == -1) {
+        fprintf(stderr, "Fehler: Erstellung des Sockets fehlgeschlagen\n");
+        perror("socket");
+        freeaddrinfo(res);
+        return 1;
+    }
+
+    /* lazy solution for now: just use the first address from the original response that is still not freed*/
+    int r = connect(fd, (*res).ai_addr, (*res).ai_addrlen);
+    
+    if (r == -1) {
+        fprintf(stderr, "Fehler: TCP-Verbindung fehlgeschlagen\n");
+        perror("connect");
+        close(fd);
+        freeaddrinfo(res);
+        return 1;
+    }
+
+    printf("verbindung erfolgreich!\n");
+    close(fd);
     
     /* i found the -> way of writing kind of confusing for now, so i'd rather do it with * and the attribute normally
     printf("%s \n", inet_ntop(AF_INET, &(*addr).sin_addr, ip, sizeof(ip))); */
