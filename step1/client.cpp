@@ -15,13 +15,12 @@ int main() {
     hints.ai_socktype = SOCK_STREAM;
     
     struct addrinfo *res;
-    int err = getaddrinfo("example.com", "81", &hints, &res);
+    int err = getaddrinfo("example.com", "80", &hints, &res);
 
     if (err != 0) {
         fprintf(stderr, "%s\n", gai_strerror(err));
         return 1;
     }
-
 
 
     struct addrinfo *next_address = res;
@@ -62,6 +61,24 @@ int main() {
     }
 
     printf("verbindung erfolgreich!\n");
+
+    char request_content[] = "GET / HTTP/1.1\r\n"
+     "Host: example.com\r\n" 
+     "\r\n";
+
+    /* switching to strlen because sizeof() counts the nullterminator*/
+    size_t content_length = strlen(request_content);
+    ssize_t request = send(fd, request_content, content_length, 0);
+
+    if (request == -1) {
+        fprintf(stderr, "HTTP-request fehlgeschlagen\n");
+        perror("send");
+        close(fd);
+        freeaddrinfo(res);
+        return 1;
+    }
+
+    printf("HTTP-Anfrage erfolgreich: %ld bytes gesendet\n", request);
     close(fd);
     
     /* i found the -> way of writing kind of confusing for now, so i'd rather do it with * and the attribute normally
