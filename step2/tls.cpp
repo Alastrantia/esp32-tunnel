@@ -1,6 +1,5 @@
 #include <psa/crypto.h>
 #include <cstdio>
-#include <cstdint>
 #include <netdb.h>
 #include <arpa/inet.h>
 #include <mbedtls/ssl.h>
@@ -13,13 +12,11 @@
 /*
 Command to compile script on my computer:
 clang++ -Wall -Wextra -std=c++17 -o tls tls.cpp -I /opt/homebrew/opt/mbedtls/include/ -L /opt/homebrew/opt/mbedtls/lib/ -ltfpsacrypto -lmbedtls -lmbedx509 && ./tls
-
-How can i fix VS Code underlining the #include because it can't find the header files?
-it says i should change inlcudePath but where? ill figure it out later
-
-my file wasnt compiling because this COMMENT contained the comment start symbols -_-
 */
 
+#define HOSTNAME "example.com"
+#define PORT "443"
+#define CERT_FILE_PATH "root.pem"
 
 int my_send(void *ctx, const unsigned char *buf, size_t len) {
     /* at least i learned that you cant just dereference void* pointers, so you need to cast it as a type-pointer and then dereference that!*/
@@ -65,8 +62,7 @@ int main() {
     hints.ai_socktype = SOCK_STREAM;
     
     struct addrinfo *res;
-    /* port 443 this time for HTTPS */
-    int err = getaddrinfo("example.com", "443", &hints, &res);
+    int err = getaddrinfo(HOSTNAME, PORT, &hints, &res);
 
     if (err != 0) {
         fprintf(stderr, "%s\n", gai_strerror(err));
@@ -81,7 +77,7 @@ int main() {
     turns out you need to intialize a struct and use a designated parsing function instead...
     turns out you dont need to use fopen but you just give the path to an mbedtls function ok
     */
-    int cert_parse = mbedtls_x509_crt_parse_file(&crt, "root.pem");
+    int cert_parse = mbedtls_x509_crt_parse_file(&crt, CERT_FILE_PATH);
 
     if (cert_parse < 0) {
         char error[1024] = "";
@@ -135,7 +131,7 @@ int main() {
         return 1;
     }
 
-    int hostname_status = mbedtls_ssl_set_hostname(&context, "example.com");
+    int hostname_status = mbedtls_ssl_set_hostname(&context, HOSTNAME);
     printf("hostname status: %d\n", hostname_status);
 
     if (hostname_status != 0) {
@@ -161,7 +157,6 @@ int main() {
         return 1;
     }
 
-    /* i didn't want to put the DNS in for now, so this is just a hardcoded cloudflare address from dig example.com*/
     int r = connect(fd, (*res).ai_addr, (*res).ai_addrlen);
     
     if (r == -1) {

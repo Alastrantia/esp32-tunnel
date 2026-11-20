@@ -4,5 +4,7 @@
 # compiled programs (files without an extension inside step folders)
 /step*/*
 !/step*/*.*
+/step0/test.txt
 *.dSYM/
 *.o
+.vscode
