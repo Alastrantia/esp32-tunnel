@@ -52,9 +52,57 @@ int main() {
         return 1;
     }
 
-    printf("Zertifikat-Info:\n%s", cert_buffer);
+    printf("Zertifikat-Info:\n%s\n", cert_buffer);
+
+    /* to be reused to multiple connections*/
+    mbedtls_ssl_config config;
+    mbedtls_ssl_config_init(&config);
+    /* TLS client via TCP with standard preset*/
+    int defaults_status = 
+    mbedtls_ssl_config_defaults(&config, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
+    printf("defaults status: %d\n", defaults_status);
+
+    if (defaults_status != 0) {
+        char error[1024] = "";
+        mbedtls_strerror(defaults_status, error, sizeof(error));
+        fprintf(stderr, "Fehler beim Einrichten der Verbindungskonfiguration: %s\n", error);
+        return 1;
+    }
+
+    /* just for this connection*/
+    mbedtls_ssl_context context;
+    mbedtls_ssl_init(&context);
+
+    mbedtls_ssl_conf_authmode(&config, MBEDTLS_SSL_VERIFY_REQUIRED);
+    mbedtls_ssl_conf_ca_chain(&config, &crt, NULL);
+   
+    int ssl_setup_status = mbedtls_ssl_setup(&context, &config);
+    printf("ssl setup status: %d\n", ssl_setup_status);
+
+    if (ssl_setup_status != 0) {
+        char error[1024] = "";
+        mbedtls_strerror(ssl_setup_status, error, sizeof(error));
+        fprintf(stderr, "Fehler beim SSL-Setup: %s\n", error);
+        return 1;
+    }
+
+    int hostname_status = mbedtls_ssl_set_hostname(&context, "example.com");
+    printf("hostname status: %d\n", hostname_status);
+
+    if (hostname_status != 0) {
+        char error[1024] = "";
+        mbedtls_strerror(hostname_status, error, sizeof(error));
+        fprintf(stderr, "Fehler beim Setzen des Hostnames: %s\n", error);
+        return 1;
+    }
+
+
     mbedtls_x509_crt_free(&crt);
 
+    /* how is anyone supposed to memorize the order of all these functions*/
+    /* why cant i put them all in a try/catch .... i am thankful of any void function*/
+    /* how can i make all the error handling clauses less repetitive? do later*/
+    /* i may move the error buffer definition outside the rror clause and maybe replace the fprintf with something generic so i can put it in one handler function alongside strerror*/
 
     return 0;
 }
