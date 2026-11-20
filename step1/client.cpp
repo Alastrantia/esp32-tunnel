@@ -64,6 +64,7 @@ int main() {
 
     char request_content[] = "GET / HTTP/1.1\r\n"
      "Host: example.com\r\n" 
+     "Connection: close\r\n"
      "\r\n";
 
     /* switching to strlen because sizeof() counts the nullterminator*/
@@ -78,7 +79,32 @@ int main() {
         return 1;
     }
 
-    printf("HTTP-Anfrage erfolgreich: %ld bytes gesendet\n", request);
+    printf("HTTP-Anfrage erfolgreich:\n %zd bytes gesendet\n\n", request);
+
+    char response_buffer[4096];
+    ssize_t recv_status = 1;
+    ssize_t total_byte_count = 0;
+
+    while (recv_status != 0) {
+        recv_status = recv(fd, response_buffer, sizeof(response_buffer), 0);
+        printf("recv gab zurück: %zd\n", recv_status);
+
+        if (recv_status == -1) {
+            fprintf(stderr, "Fehler beim Empfangen der Antwort\n");
+            perror("recv");
+            close(fd);
+            freeaddrinfo(res);
+            return 1;
+        }
+
+        printf("pufffer:\n %.*s\n", (int) recv_status, response_buffer);
+
+        total_byte_count += recv_status;
+    }
+
+    printf("insgesamt %zd bytes erhalten\n", total_byte_count);
+
+    
     close(fd);
     
     /* i found the -> way of writing kind of confusing for now, so i'd rather do it with * and the attribute normally
