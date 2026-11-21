@@ -44,6 +44,70 @@ int my_recv(void *ctx, unsigned char *buf, size_t len) {
     /* should you keep the cast on the buffer even if you need to pass the pointer anyways?*/
 }
 
+char show_character(uint8_t data) {
+    if (data >= 32 && data <= 126) {
+       return data;
+    } else {
+        return '.';
+    }
+}
+
+void hexdump(unsigned char *buf, uint64_t len) {
+    int b = 0;
+    uint64_t byte_counter = 0;
+    uint8_t pack[16];
+
+    while (byte_counter != len) {
+        b = buf[byte_counter];
+        pack[(byte_counter % 16)] = b;
+
+        /* Prints the location in the data for every pack of 16 bytes and makes a new line for the new pack if it isn't the first one */
+        if ((byte_counter % 16) == 0) {
+            if (byte_counter != 0) {
+                printf("\n");
+            }
+            printf("%08llx: ", byte_counter);
+        }
+        printf("%02x ", b);
+        
+        /* print the 16-byte packs as characters at the end of each line*/
+        if (byte_counter % 16 == 15) {
+            printf(" ");
+            for (int i = 0; i < 16; i++) {
+                printf("%c", show_character(pack[i]));
+            }
+        }
+
+        byte_counter++;
+    }
+
+    /* is there a last line that isn't exactly 16 bytes? */
+    if (byte_counter % 16 != 0) {
+        int puffer_length = byte_counter % 16;
+        int missing_bytes = 16 - puffer_length;
+        
+        /* 
+        pads up with whitespace first to make sure it's all aligned in the terminal 
+        for every missing byte, print three whitespaces
+        plus one extra as a separator between the text and hex bytes that would also be printed on fully packed rows
+        */
+        printf(" ");
+        for (int i = 0; i < missing_bytes; i++) {
+            printf("   ");
+        }
+
+        for (int i = 0; i < puffer_length; i++) {
+            printf("%c", show_character(pack[i]));
+        }
+
+    }
+
+    /* Don't print the end line if nothing was ever outputted */
+    if (byte_counter != 0) {
+        printf("\n");
+    }
+}
+
 int main() {
     psa_status_t crypto_status = psa_crypto_init();
 
@@ -218,7 +282,7 @@ int main() {
 
     while (recv_status != MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
         recv_status = mbedtls_ssl_read(&context, response_buffer, sizeof(response_buffer));
-        printf("ssl_read gab zurück: %10zx\n", recv_status);
+        printf("ssl_read gab zurück: -0x%04zx\n", -recv_status);
 
         if (recv_status == MBEDTLS_ERR_SSL_WANT_READ) {
             printf("Noch keine Daten empfangen\n");
@@ -240,6 +304,7 @@ int main() {
         /* only when something was sent, print the buffer and count the bytes*/
         if (recv_status > 0) {
             printf("pufffer:\n %.*s\n", (int) recv_status, response_buffer);
+            hexdump(response_buffer, (uint64_t) recv_status);
             total_byte_count += recv_status;
         }
 
