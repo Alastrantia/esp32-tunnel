@@ -120,6 +120,9 @@ int main() {
 
     mbedtls_ssl_conf_authmode(&config, MBEDTLS_SSL_VERIFY_REQUIRED);
     mbedtls_ssl_conf_ca_chain(&config, &crt, NULL);
+    const char* protocols[] = {"h2", "http/1.1", NULL};
+
+    mbedtls_ssl_conf_alpn_protocols(&config, protocols);
    
     int ssl_setup_status = mbedtls_ssl_setup(&context, &config);
     printf("ssl setup status: %d\n", ssl_setup_status);
@@ -182,6 +185,7 @@ int main() {
 
     printf("TLS-Version: %s\n", mbedtls_ssl_get_version(&context));
     printf("Cipher Suite: %s\n", mbedtls_ssl_get_ciphersuite(&context));
+    printf("ALPN-Protokoll: %s\n\n", mbedtls_ssl_get_alpn_protocol(&context));
 
     const unsigned char request_content[] = "GET / HTTP/1.1\r\n"
      "Host: example.com\r\n" 
