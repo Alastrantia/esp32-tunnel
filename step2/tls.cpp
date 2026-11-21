@@ -207,9 +207,43 @@ int main() {
         printf("%zd Bytes geschrieben\n", written_bytes);
     }
     
-    
+    /* sending is more similar to receiving with mbedTLS, but i wont add the handler for all the other return values for ssl_write*/
+    unsigned char response_buffer[4096];
+    ssize_t recv_status = 1;
+    ssize_t total_byte_count = 0;
 
+    while (recv_status != MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
+        recv_status = mbedtls_ssl_read(&context, response_buffer, sizeof(response_buffer));
+        printf("ssl_read gab zurück: %10zx\n", recv_status);
+
+        if (recv_status == MBEDTLS_ERR_SSL_WANT_READ) {
+            printf("Noch keine Daten empfangen\n");
+        }
+
+        if (recv_status == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) {
+            printf("Neues Session-Ticket vom Server erhalten\n");
+        }
+
+        if (recv_status < 0 && recv_status != MBEDTLS_ERR_SSL_WANT_READ && recv_status != MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET && recv_status != MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
+            fprintf(stderr, "Fehler beim Empfangen der Antwort: siehe oben\n");
+            close(fd);
+            freeaddrinfo(res);
+            return 1;
+        }
+
+        printf("pufffer:\n %.*s\n", (int) recv_status, response_buffer);
+
+        /* only count positive return values for actual recevied bytes*/
+        if (recv_status > 0) {
+            total_byte_count += recv_status;
+        }
+    }
+
+    printf("insgesamt %zd bytes erhalten\n", total_byte_count);
+
+    close(fd);
     mbedtls_x509_crt_free(&crt);
+    freeaddrinfo(res);
 
     return 0;
 }
