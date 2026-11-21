@@ -195,7 +195,7 @@ int main() {
     ssize_t request = 0;
 
     while (written_bytes < content_length) {
-        request = mbedtls_ssl_write(&context, request_content, content_length);
+        request = mbedtls_ssl_write(&context, &(request_content[written_bytes]), content_length - written_bytes);
 
         if (request < 0) {
             char error[1024] = "";
@@ -225,17 +225,22 @@ int main() {
         }
 
         if (recv_status < 0 && recv_status != MBEDTLS_ERR_SSL_WANT_READ && recv_status != MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET && recv_status != MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
-            fprintf(stderr, "Fehler beim Empfangen der Antwort: siehe oben\n");
+            char error[1024] = "";
+            mbedtls_strerror(recv_status, error, sizeof(error));
+            fprintf(stderr, "Fehler beim Empfangen der Antwort: %s\n", error);
             close(fd);
             freeaddrinfo(res);
             return 1;
         }
 
-        printf("pufffer:\n %.*s\n", (int) recv_status, response_buffer);
-
-        /* only count positive return values for actual recevied bytes*/
+        /* only when something was sent, print the buffer and count the bytes*/
         if (recv_status > 0) {
+            printf("pufffer:\n %.*s\n", (int) recv_status, response_buffer);
             total_byte_count += recv_status;
+        }
+
+        if (recv_status == 0) {
+            break;
         }
     }
 
@@ -243,6 +248,8 @@ int main() {
 
     close(fd);
     mbedtls_x509_crt_free(&crt);
+    mbedtls_ssl_free(&context);
+    mbedtls_ssl_config_free(&config);
     freeaddrinfo(res);
 
     return 0;
