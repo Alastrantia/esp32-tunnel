@@ -45,11 +45,11 @@ int my_recv(void *ctx, unsigned char *buf, size_t len) {
 }
 
 int main() {
-    int crypto_status = psa_crypto_init();
+    psa_status_t crypto_status = psa_crypto_init();
 
-    if (crypto_status == -1) {
-        fprintf(stderr, "Fehler: PSA-Crypto konnte nicht initialisiert werden\n");
-        perror("psa_crypto_init");
+    if (crypto_status != PSA_SUCCESS) {
+        fprintf(stderr, "Fehler: PSA-Crypto konnte nicht initialisiert werden. Fehlercode: %d\n", crypto_status);
+        return 1;
     }
 
     printf("PSA bereit: %d\n", crypto_status);
@@ -182,6 +182,32 @@ int main() {
 
     printf("TLS-Version: %s\n", mbedtls_ssl_get_version(&context));
     printf("Cipher Suite: %s\n", mbedtls_ssl_get_ciphersuite(&context));
+
+    const unsigned char request_content[] = "GET / HTTP/1.1\r\n"
+     "Host: example.com\r\n" 
+     "Connection: close\r\n"
+     "\r\n";
+
+    /* switching to strlen because sizeof() counts the nullterminator*/
+    size_t content_length = strlen((const char *) request_content);
+    printf("content length: %zd\n", content_length);
+    size_t written_bytes = 0;
+    ssize_t request = 0;
+
+    while (written_bytes < content_length) {
+        request = mbedtls_ssl_write(&context, request_content, content_length);
+
+        if (request < 0) {
+            char error[1024] = "";
+            mbedtls_strerror(request, error, sizeof(error));
+            fprintf(stderr, "Fehler beim Sender der HTTP-Request: %s\n", error);
+            return 1;
+        }
+        written_bytes += request;
+        printf("%zd Bytes geschrieben\n", written_bytes);
+    }
+    
+    
 
     mbedtls_x509_crt_free(&crt);
 
