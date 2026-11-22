@@ -31,6 +31,89 @@ int my_send(void *ctx, const unsigned char *buf, size_t len) {
     return (int) status;
 }
 
+uint64_t combine_bytes(unsigned char *buf, size_t len) {
+    /* this turns an array of bytes and the amount of them into an integer, assuming big endian*/
+    /* buf[0] is the most significant byte*/
+
+    if (len > 8) {
+        printf("Bytes können nicht kombiniert werden, keine >64-Bit verschiebung möglich");
+        return 1;
+    }
+
+    uint64_t total_value = 0;
+    for (int i = len; i > 0; i--) {
+        unsigned char current_byte = buf[len - i];
+        /* printf("aktuelles byte in dezimal: %d, in hex: %0x \n", current_byte, current_byte); */
+        total_value |= ((uint64_t)current_byte << (8 * (i - 1)));
+    }
+
+    /* printf("Bytes kombiniert: %llu, 0x%08llx\n", total_value, total_value); */
+    return total_value;
+}
+
+/* returns combined bytes in a range anywhere in a given array*/
+uint64_t byte_range(unsigned char *buf, uint64_t start_pos, uint64_t end_pos) {
+    int interval_size = end_pos - start_pos;
+    unsigned char interval_buffer[interval_size];
+
+    for (int i = 0; i < interval_size; i++) {
+        unsigned char current_byte = buf[start_pos + i];
+        interval_buffer[i] = current_byte;
+    }
+
+    return combine_bytes(interval_buffer, interval_size);
+}
+
+/* returns the 8-bit HTTP/2 frame type as text*/
+const char* type_str(uint8_t type_int) {
+    if (type_int > 8) {
+        return "Unknown Frame Type";
+    }
+
+    const char* all_types[] = {"DATA", "HEADERS", "PRIORITY", "RST_STREAM", "SETTINGS", "PUSH_PROMISE", "PING", "GOAWAY", "WINDOW_UPDATE", "CONTINUATION"};
+    return all_types[type_int];
+}
+
+void parse_http_frames(unsigned char *buf, size_t len) {
+    
+    uint64_t i = 0;
+    int frame_counter = 0;
+    while (i < (uint64_t) len) {
+        /* 3 bytes for the frame length*/
+        uint64_t payload_length = byte_range(buf, i + 0, i + 3);
+        printf("Payload-Länge: %llu Octets\n", payload_length);
+
+        /* one byte for the frame type*/
+        uint8_t type_int = (uint8_t) byte_range(buf, i + 3, i + 4);
+        const char* str_type = type_str(type_int);
+        printf("Frame-Typ: %s\n", str_type);
+
+        /* another byte for the flags*/
+        uint8_t flags = (uint8_t) byte_range(buf, i + 4, i + 5);
+        printf("Flags als Hex: %08x\n", flags);
+
+
+        uint64_t stream_id = byte_range(buf, i + 5, i + 9);
+        /* this contains both the reserved bit and the 31 bit unsigned integer, so i need to kick the leftmost bit away*/
+        /* i dont want to have to type out so many 1s by hand*/
+        uint64_t mask = 0b01111111111111111111111111111111;
+        stream_id = stream_id & mask;
+        printf("Stream-ID: %llu\n", stream_id);
+
+        /* that is the header, here i would do something with the payload depending on frame type*/
+        /* for now, ill just skip to the next frame*/
+        i += (9 + payload_length); /* I FORGOT THE LENGTH IS JUST FOR THE PAYLOAD EXCLUDING THE HEADER THOSE +9 TOOK LONG TO FIGURE OUT*/
+        frame_counter++;
+        printf("index: %llu", i);
+        printf("\n\n");
+
+    }
+
+    printf("Insgesamt %d Frames gefunden\n", frame_counter);
+
+}
+
+
 int my_recv(void *ctx, unsigned char *buf, size_t len) {
     /* do i need to loop the receiving and keep another second internal buffer here or does mbedTLS do it on the outside of this function? */
     int fd = *((int *) ctx);
@@ -305,6 +388,7 @@ int main() {
         if (recv_status > 0) {
             printf("pufffer:\n %.*s\n", (int) recv_status, response_buffer);
             hexdump(response_buffer, (uint64_t) recv_status);
+            parse_http_frames(response_buffer, (size_t) recv_status);
             total_byte_count += recv_status;
         }
 
