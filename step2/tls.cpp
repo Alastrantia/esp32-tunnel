@@ -54,19 +54,13 @@ uint64_t combine_bytes(unsigned char *buf, size_t len) {
 /* returns combined bytes in a range anywhere in a given array*/
 uint64_t byte_range(unsigned char *buf, uint64_t start_pos, uint64_t end_pos) {
     int interval_size = end_pos - start_pos;
-    unsigned char interval_buffer[interval_size];
 
-    for (int i = 0; i < interval_size; i++) {
-        unsigned char current_byte = buf[start_pos + i];
-        interval_buffer[i] = current_byte;
-    }
-
-    return combine_bytes(interval_buffer, interval_size);
+    return combine_bytes(&(buf[start_pos]), interval_size);
 }
 
 /* returns the 8-bit HTTP/2 frame type as text*/
 const char* type_str(uint8_t type_int) {
-    if (type_int > 8) {
+    if (type_int > 9) {
         return "Unknown Frame Type";
     }
 
@@ -74,14 +68,24 @@ const char* type_str(uint8_t type_int) {
     return all_types[type_int];
 }
 
-void parse_http_frames(unsigned char *buf, size_t len) {
+int parse_http_frames(unsigned char *buf, size_t len) {
     
     uint64_t i = 0;
     int frame_counter = 0;
     while (i < (uint64_t) len) {
+        if (len - i < 9) {
+            printf("Header nicht lesbar: 9 Bytes nötig, nur noch %llu übrig\n", len - i);
+            return 1;
+        }
+
         /* 3 bytes for the frame length*/
         uint64_t payload_length = byte_range(buf, i + 0, i + 3);
         printf("Payload-Länge: %llu Octets\n", payload_length);
+
+        if (payload_length > len - (i + 9)) {
+            printf("Frame unvollständig: %llu Bytes nötig, nur %llu Bytes vorhanden\n", payload_length, len - (i + 9));
+            return 1;
+        }
 
         /* one byte for the frame type*/
         uint8_t type_int = (uint8_t) byte_range(buf, i + 3, i + 4);
@@ -95,13 +99,14 @@ void parse_http_frames(unsigned char *buf, size_t len) {
 
         uint64_t stream_id = byte_range(buf, i + 5, i + 9);
         /* this contains both the reserved bit and the 31 bit unsigned integer, so i need to kick the leftmost bit away*/
-        /* i dont want to have to type out so many 1s by hand*/
-        uint64_t mask = 0b01111111111111111111111111111111;
+
+        uint64_t mask = 0x7fffffff; 
         stream_id = stream_id & mask;
         printf("Stream-ID: %llu\n", stream_id);
 
         /* that is the header, here i would do something with the payload depending on frame type*/
         /* for now, ill just skip to the next frame*/
+        
         i += (9 + payload_length); /* I FORGOT THE LENGTH IS JUST FOR THE PAYLOAD EXCLUDING THE HEADER THOSE +9 TOOK LONG TO FIGURE OUT*/
         frame_counter++;
         printf("index: %llu", i);
@@ -110,6 +115,7 @@ void parse_http_frames(unsigned char *buf, size_t len) {
     }
 
     printf("Insgesamt %d Frames gefunden\n", frame_counter);
+    return 0;
 
 }
 
