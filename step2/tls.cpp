@@ -68,6 +68,22 @@ const char* type_str(uint8_t type_int) {
     return all_types[type_int];
 }
 
+/* returns request_content to be used at the start of a connection */
+unsigned char* http2_start(unsigned char* request_content) {
+    /* 9 bytes, length 0, no payload, type = settings*/
+    const char connection_preface[] = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+    const char settings_frame[] = {0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00};
+    /* help how tf do you concatenate arrays again*/
+
+    /* so this block should be exactly 24 + 9 bytes long, but the the connection preface as a char array has a null terminator right?*/
+
+    
+    memcpy(request_content, connection_preface, strlen(connection_preface));
+    memcpy(request_content + strlen(connection_preface), settings_frame, sizeof(settings_frame));
+
+    return request_content;
+}
+
 int parse_http_frames(unsigned char *buf, size_t len) {
     
     uint64_t i = 0;
@@ -340,10 +356,15 @@ int main() {
     printf("Cipher Suite: %s\n", mbedtls_ssl_get_ciphersuite(&context));
     printf("ALPN-Protokoll: %s\n\n", mbedtls_ssl_get_alpn_protocol(&context));
 
-    const unsigned char request_content[] = "GET / HTTP/1.1\r\n"
+    /* const unsigned char request_content[] = "GET / HTTP/1.1\r\n"
      "Host: example.com\r\n" 
      "Connection: close\r\n"
      "\r\n";
+    */
+
+    unsigned char request_content[256];
+    http2_start(request_content);
+
 
     /* switching to strlen because sizeof() counts the nullterminator*/
     size_t content_length = strlen((const char *) request_content);
