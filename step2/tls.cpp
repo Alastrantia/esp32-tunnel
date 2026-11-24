@@ -69,11 +69,11 @@ const char* type_str(uint8_t type_int) {
 }
 
 /* returns request_content to be used at the start of a connection */
-unsigned char* http2_start(unsigned char* request_content) {
+unsigned char* http2_start(unsigned char* request_content, size_t *len) {
     /* 9 bytes, length 0, no payload, type = settings*/
     const char connection_preface[] = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
     const char settings_frame[] = {0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00};
-    /* help how tf do you concatenate arrays again*/
+    *len = (size_t) strlen(connection_preface) + sizeof(settings_frame);
 
     /* so this block should be exactly 24 + 9 bytes long, but the the connection preface as a char array has a null terminator right?*/
 
@@ -363,12 +363,11 @@ int main() {
     */
 
     unsigned char request_content[256];
-    http2_start(request_content);
+    size_t content_length = 0;
+    http2_start(request_content, &content_length);
 
 
-    /* switching to strlen because sizeof() counts the nullterminator*/
-    size_t content_length = strlen((const char *) request_content);
-    printf("content length: %zd\n", content_length);
+    printf("content length: %zu\n", content_length);
     size_t written_bytes = 0;
     ssize_t request = 0;
 
