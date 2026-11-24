@@ -69,7 +69,7 @@ const char* type_str(uint8_t type_int) {
 }
 
 /* returns request_content to be used at the start of a connection */
-unsigned char* http2_start(unsigned char* request_content, size_t *len) {
+int http2_start(unsigned char* request_content, size_t *len) {
     /* 9 bytes, length 0, no payload, type = settings*/
     const char connection_preface[] = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
     const char settings_frame[] = {0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00};
@@ -81,10 +81,21 @@ unsigned char* http2_start(unsigned char* request_content, size_t *len) {
     memcpy(request_content, connection_preface, strlen(connection_preface));
     memcpy(request_content + strlen(connection_preface), settings_frame, sizeof(settings_frame));
 
-    return request_content;
+    return 0;
 }
 
-int parse_http_frames(unsigned char *buf, size_t len) {
+/* creates a blank settings frame with the ACK flag set*/
+int ack_settings(unsigned char *ack_frame) {
+    /* maybe i should unify writing outputs into arguments-pointers vs returning them, but most of what i see returns just a status code and writes into pointers*/
+    char frame[] = {0x00, 0x00, 0x00, 0x04, 0x01, 0x00, 0x00, 0x00, 0x00};
+    for (int i = 0; i < 9; i++) {
+        *(ack_frame + i) = frame[i];
+    }
+     
+    return 0;
+}
+
+int parse_http_frames(unsigned char *buf, size_t len, bool *is_settings) {
     
     uint64_t i = 0;
     int frame_counter = 0;
@@ -105,6 +116,12 @@ int parse_http_frames(unsigned char *buf, size_t len) {
 
         /* one byte for the frame type*/
         uint8_t type_int = (uint8_t) byte_range(buf, i + 3, i + 4);
+        bool ack_flag = byte_range(buf, i + 4, i + 5) & 0x01;
+
+        if (type_int == 4 && !ack_flag) {
+            /* needed so the main recv loop can trigger ACK after server sends their settings (that AREN't an ACK)*/
+            *is_settings = true;
+        }
         const char* str_type = type_str(type_int);
         printf("Frame-Typ: %s\n", str_type);
 
@@ -130,7 +147,7 @@ int parse_http_frames(unsigned char *buf, size_t len) {
 
     }
 
-    printf("Insgesamt %d Frames gefunden\n", frame_counter);
+    printf("%d Frames gefunden\n", frame_counter);
     return 0;
 
 }
@@ -211,6 +228,26 @@ void hexdump(unsigned char *buf, uint64_t len) {
     if (byte_counter != 0) {
         printf("\n");
     }
+}
+
+int h2_write(unsigned char* request_content, size_t content_length, mbedtls_ssl_context *context) {
+    printf("content length: %zu\n", content_length);
+    size_t written_bytes = 0;
+    ssize_t request = 0;
+    
+    while (written_bytes < content_length) {
+        request = mbedtls_ssl_write(context, &(request_content[written_bytes]), content_length - written_bytes);
+
+        if (request < 0) {
+            char error[1024] = "";
+            mbedtls_strerror(request, error, sizeof(error));
+            fprintf(stderr, "Fehler beim Sender der HTTP-Request: %s\n", error);
+            return 1;
+        }
+        written_bytes += request;
+        printf("%zd Bytes geschrieben\n", written_bytes);
+    }
+    return 0;
 }
 
 int main() {
@@ -366,23 +403,10 @@ int main() {
     size_t content_length = 0;
     http2_start(request_content, &content_length);
 
+    unsigned char ack_frame[9];
+    ack_settings(ack_frame);
 
-    printf("content length: %zu\n", content_length);
-    size_t written_bytes = 0;
-    ssize_t request = 0;
-
-    while (written_bytes < content_length) {
-        request = mbedtls_ssl_write(&context, &(request_content[written_bytes]), content_length - written_bytes);
-
-        if (request < 0) {
-            char error[1024] = "";
-            mbedtls_strerror(request, error, sizeof(error));
-            fprintf(stderr, "Fehler beim Sender der HTTP-Request: %s\n", error);
-            return 1;
-        }
-        written_bytes += request;
-        printf("%zd Bytes geschrieben\n", written_bytes);
-    }
+    h2_write(request_content, content_length, &context);
     
     /* sending is more similar to receiving with mbedTLS, but i wont add the handler for all the other return values for ssl_write*/
     unsigned char response_buffer[4096];
@@ -414,7 +438,13 @@ int main() {
         if (recv_status > 0) {
             printf("pufffer:\n %.*s\n", (int) recv_status, response_buffer);
             hexdump(response_buffer, (uint64_t) recv_status);
-            parse_http_frames(response_buffer, (size_t) recv_status);
+            bool is_settings = 0;
+            parse_http_frames(response_buffer, (size_t) recv_status, &is_settings);
+
+            if (is_settings) {
+                h2_write(ack_frame, sizeof(ack_frame), &context);
+                printf("Settings-ACK gesendet\n");
+            }
             total_byte_count += recv_status;
         }
 
