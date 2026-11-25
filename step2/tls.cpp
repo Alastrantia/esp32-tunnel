@@ -86,11 +86,37 @@ int http2_start(unsigned char* request_content, size_t *len) {
 
 /* creates a blank settings frame with the ACK flag set*/
 int ack_settings(unsigned char *ack_frame) {
-    /* maybe i should unify writing outputs into arguments-pointers vs returning them, but most of what i see returns just a status code and writes into pointers*/
     char frame[] = {0x00, 0x00, 0x00, 0x04, 0x01, 0x00, 0x00, 0x00, 0x00};
     for (int i = 0; i < 9; i++) {
         *(ack_frame + i) = frame[i];
     }
+     
+    return 0;
+}
+
+/* creates a headers frame for example.com */
+int example_com_headers(unsigned char *headers_frame, size_t *len) {
+    /* hardcoded block with these pseudo-headers from the static table:
+    - :method: GET
+    - :path: /
+    - :scheme: https
+
+    additionally, :authority is sent with the non-huffman encoded value "example.com", not altering the peer's dynamic table
+    */
+    
+    const unsigned char payload[] = {0x82, 0x87, 0x84, 0x01, 0x0B, 0x65, 0x78, 0x61, 0x6d, 0x70, 0x6c, 0x65, 0x2e, 0x63, 0x6f, 0x6d};
+    size_t length = sizeof(payload);
+    /* set END_HEADERS + END_STREAM flags*/
+    const char flags = 0b00000101;
+    const char stream_id = 1;
+    /* this only works if the length is short enough for a char and fits in just the third length byte, both of which is true*/
+    const char frame[] = {0x00, 0x00, (char) length, 0x01, flags, 0x00, 0x00, 0x00, stream_id};
+
+    *len = (size_t) sizeof(frame) + sizeof(payload);
+    
+    
+    memcpy(headers_frame, frame, sizeof(frame));
+    memcpy(headers_frame + sizeof(frame), payload, sizeof(payload));
      
     return 0;
 }
@@ -232,6 +258,7 @@ void hexdump(unsigned char *buf, uint64_t len) {
 
 int h2_write(unsigned char* request_content, size_t content_length, mbedtls_ssl_context *context) {
     printf("content length: %zu\n", content_length);
+    hexdump(request_content, content_length);
     size_t written_bytes = 0;
     ssize_t request = 0;
     
@@ -393,20 +420,22 @@ int main() {
     printf("Cipher Suite: %s\n", mbedtls_ssl_get_ciphersuite(&context));
     printf("ALPN-Protokoll: %s\n\n", mbedtls_ssl_get_alpn_protocol(&context));
 
-    /* const unsigned char request_content[] = "GET / HTTP/1.1\r\n"
-     "Host: example.com\r\n" 
-     "Connection: close\r\n"
-     "\r\n";
-    */
-
+    /* connection preface + empty settings frame*/
     unsigned char request_content[256];
-    size_t content_length = 0;
-    http2_start(request_content, &content_length);
+    size_t request_length = 0;
+    http2_start(request_content, &request_length);
 
+    /* empty settings with ACK flag set*/
     unsigned char ack_frame[9];
     ack_settings(ack_frame);
 
-    h2_write(request_content, content_length, &context);
+    /* HEADERS for example.com*/
+    unsigned char example_headers[256];
+    size_t example_length = 0;
+    example_com_headers(example_headers, &example_length);
+
+    h2_write(request_content, request_length, &context);
+    h2_write(example_headers, example_length, &context);
     
     /* sending is more similar to receiving with mbedTLS, but i wont add the handler for all the other return values for ssl_write*/
     unsigned char response_buffer[4096];
@@ -436,7 +465,7 @@ int main() {
 
         /* only when something was sent, print the buffer and count the bytes*/
         if (recv_status > 0) {
-            printf("pufffer:\n %.*s\n", (int) recv_status, response_buffer);
+            printf("pufffer:\n %.*s\n\n", (int) recv_status, response_buffer);
             hexdump(response_buffer, (uint64_t) recv_status);
             bool is_settings = 0;
             parse_http_frames(response_buffer, (size_t) recv_status, &is_settings);
