@@ -140,6 +140,42 @@ int read_prefix_integer(unsigned char *buf, size_t len, int *integer, int prefix
 
 }
 
+int read_string_literal(unsigned char *buf, size_t buf_len, bool *huffman_used, unsigned char **string_start, size_t *string_length, size_t *used_bytes) {
+    /* first bit in first byte determines whether huffman coding is used*/
+    *huffman_used = buf[0] & 0b10000000;
+    
+
+    size_t length_used_bytes = 0;
+    int prefix_integer = 0;
+
+    /* decode string length from 7-bit prefix integer, with total buffer length as limit*/
+    int status = read_prefix_integer(&(buf[0]), buf_len, &prefix_integer, 7, &length_used_bytes);
+
+    if (status != 0) {
+        fprintf(stderr, "fehler beim dekodieren eines string-literals: längen-integer konnte nicht gelesen werden");
+        return 1;
+    }
+
+    *string_length = (int) prefix_integer;
+    *used_bytes = length_used_bytes + *string_length;
+
+    if (*used_bytes > buf_len) {
+        fprintf(stderr, "string literal nicht vollständig in puffer enthalten: bräuchte %zu bytes, hat nur %zu\n", *used_bytes, buf_len);
+        return 1;
+    }
+    
+
+    /* pointer to string start byte is written into pointer*/
+    *string_start = &buf[length_used_bytes];
+
+    printf("string literal dekodiert:\n"
+    "huffman_bit: %d\n"
+    "string-länge: %zu\n"
+    "insgesamter byte-verbrauch: %zu\n\n", *huffman_used, *string_length, *used_bytes);
+
+    return 0;
+}
+
 /* creates a blank settings frame with the ACK flag set*/
 int ack_settings(unsigned char *ack_frame) {
     char frame[] = {0x00, 0x00, 0x00, 0x04, 0x01, 0x00, 0x00, 0x00, 0x00};
@@ -334,13 +370,6 @@ int h2_write(unsigned char* request_content, size_t content_length, mbedtls_ssl_
 }
 
 int main() {
-    unsigned char buf[] = {0x1f, 0x9a, 0x0a};
-    int output = 0;
-    size_t used_bytes = 0;
-
-    read_prefix_integer(buf, sizeof(buf), &output, 5, &used_bytes);
-    printf("dekodierter integer: %d\n", output);
-
     psa_status_t crypto_status = psa_crypto_init();
 
     if (crypto_status != PSA_SUCCESS) {
@@ -496,6 +525,13 @@ int main() {
     unsigned char example_headers[256];
     size_t example_length = 0;
     example_com_headers(example_headers, &example_length);
+
+    bool huffman_used = 0;
+    unsigned char *string_start;
+    size_t string_length;
+    size_t used_bytes;
+
+    read_string_literal(&(example_headers[13]), 12, &huffman_used, &string_start, &string_length, &used_bytes);
 
     h2_write(request_content, request_length, &context);
     h2_write(example_headers, example_length, &context);
