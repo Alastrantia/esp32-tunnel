@@ -11,7 +11,7 @@
 
 /*
 Command to compile script on my computer:
-clang++ -Wall -Wextra -std=c++17 -o tls tls.cpp -I /opt/homebrew/opt/mbedtls/include/ -L /opt/homebrew/opt/mbedtls/lib/ -ltfpsacrypto -lmbedtls -lmbedx509 && ./tls
+clang++ -Wall -Wextra -std=c++17 -o tls tls.cpp -I /opt/homebrew/opt/mbedtls/include/ -L /opt/homebrew/opt/mbedtls/lib/ -ltfpsacrypto -lmbedtls -lmbedx509 -fsanitize=undefined && ./tls
 */
 
 #define HOSTNAME "example.com"
@@ -82,6 +82,62 @@ int http2_start(unsigned char* request_content, size_t *len) {
     memcpy(request_content + strlen(connection_preface), settings_frame, sizeof(settings_frame));
 
     return 0;
+}
+
+/* read integer/length from puffer as described in RFC 7541 section 5.1*/
+int read_prefix_integer(unsigned char *buf, size_t len, int *integer, int prefix_size, size_t *used_bytes) {
+    int maximum_int = (1 << prefix_size) - 1;
+    unsigned char current_byte = 0;
+    int i = 0;
+
+    if (len == 0) {
+        fprintf(stderr, "Kein Byte zu lesen verfügbar, da len = 0\n");
+        return 1;
+    }
+
+    if (prefix_size > 8 || prefix_size < 1) {
+        fprintf(stderr, "Präfix zu groß/klein\n");
+        return 1;
+    }
+
+    /* if integer fits in prefix, just return it*/
+    current_byte = buf[i] & maximum_int; /* 2n-1 acts as a mask to isolate the value and the prefix */
+    if (current_byte < maximum_int) {
+        *used_bytes = 1;
+        *integer = (int) current_byte;
+        return 0;
+    }
+
+    /* if not, set it to the maximum integer possible for that prefix size and continue with the next byte*/
+    *integer = maximum_int;
+    bool is_there_next_byte = true;
+    /* prevent shifting by over 32 bits/int overflows!!!*/
+    uint8_t max_follow_up_bytes = 4;
+
+    while (is_there_next_byte) {
+        i++;
+        if ((size_t) i >= len) {
+            fprintf(stderr, "prefix integer nicht vollständig in buffer enthalten\n");
+            return 1;
+        }
+
+        if (i > max_follow_up_bytes) {
+            fprintf(stderr, "zu viele follow-up bytes bei der dekodierung eines prefix integers\n");
+            return 1;
+        }
+
+        current_byte = buf[i];
+        is_there_next_byte = current_byte & 0b10000000; /* isolate the first bit that determines whether there is a next one */
+        *integer += (current_byte & 0b01111111) * (1 << ((i - 1) * 7));
+        /* add the actual payload parts of the byte without the leftmost bit to the total value*/
+    }
+
+    *used_bytes = i + 1;
+
+    
+    
+    return 0;
+
 }
 
 /* creates a blank settings frame with the ACK flag set*/
@@ -278,6 +334,13 @@ int h2_write(unsigned char* request_content, size_t content_length, mbedtls_ssl_
 }
 
 int main() {
+    unsigned char buf[] = {0x1f, 0x9a, 0x0a};
+    int output = 0;
+    size_t used_bytes = 0;
+
+    read_prefix_integer(buf, sizeof(buf), &output, 5, &used_bytes);
+    printf("dekodierter integer: %d\n", output);
+
     psa_status_t crypto_status = psa_crypto_init();
 
     if (crypto_status != PSA_SUCCESS) {
