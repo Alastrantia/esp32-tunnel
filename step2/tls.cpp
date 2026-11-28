@@ -209,27 +209,32 @@ int decode_huffman(unsigned char *in_buf, size_t len, unsigned char *out_buf, si
         return 1;
     }
 
-
-
     return 0;
 }
 
-int read_string_literal(unsigned char *buf, size_t buf_len, bool *huffman_used, unsigned char **string_start, size_t *string_length, size_t *used_bytes) {
-    /* first bit in first byte determines whether huffman coding is used*/
-    *huffman_used = buf[0] & 0b10000000;
-    
+int read_string_literal(
+        unsigned char *in_buf, 
+        size_t buf_len, 
+        bool *huffman_used, 
+        size_t *string_length, 
+        size_t *used_bytes, 
+        unsigned char* out_buf, 
+        size_t out_buf_capacity
+    ) {
 
     size_t length_used_bytes = 0;
     int prefix_integer = 0;
 
     /* decode string length from 7-bit prefix integer, with total buffer length as limit*/
-    int status = read_prefix_integer(&(buf[0]), buf_len, &prefix_integer, 7, &length_used_bytes);
+    int status = read_prefix_integer(&(in_buf[0]), buf_len, &prefix_integer, 7, &length_used_bytes);
 
     if (status != 0) {
         fprintf(stderr, "fehler beim dekodieren eines string-literals: längen-integer konnte nicht gelesen werden");
         return 1;
     }
 
+    /* first bit in first byte determines whether huffman coding is used*/
+    *huffman_used = in_buf[0] & 0b10000000;
     *string_length = (int) prefix_integer;
     *used_bytes = length_used_bytes + *string_length;
 
@@ -237,15 +242,28 @@ int read_string_literal(unsigned char *buf, size_t buf_len, bool *huffman_used, 
         fprintf(stderr, "string literal nicht vollständig in puffer enthalten: bräuchte %zu bytes, hat nur %zu\n", *used_bytes, buf_len);
         return 1;
     }
-    
-
-    /* pointer to string start byte is written into pointer*/
-    *string_start = &buf[length_used_bytes];
 
     printf("string literal dekodiert:\n"
     "huffman_bit: %d\n"
     "string-länge: %zu\n"
     "insgesamter byte-verbrauch: %zu\n\n", *huffman_used, *string_length, *used_bytes);
+
+    unsigned char *string_start = &in_buf[length_used_bytes];
+
+    if (*huffman_used) {
+        size_t written_bytes = 0;
+        int status = decode_huffman(string_start, *string_length, out_buf, out_buf_capacity, &written_bytes);
+        *string_length = written_bytes;
+        return status;
+    }
+
+    if (*string_length > out_buf_capacity) {
+        fprintf(stderr, "nicht genug platz im output buffer");
+        return 1;
+    }
+
+    /* if no huffman coding is used, simply copy string part of the array to the output buffer*/
+    memcpy(out_buf, string_start, *string_length);
 
     return 0;
 }
@@ -609,11 +627,11 @@ int main() {
     example_com_headers(example_headers, &example_length);
 
     bool huffman_used = 0;
-    unsigned char *string_start;
     size_t string_length;
     size_t used_bytes;
+    unsigned char string_literal_output[256];
 
-    read_string_literal(&(example_headers[13]), 12, &huffman_used, &string_start, &string_length, &used_bytes);
+    read_string_literal(&(example_headers[13]), 12, &huffman_used, &string_length, &used_bytes, string_literal_output, sizeof(string_literal_output));
 
     h2_write(request_content, request_length, &context);
     h2_write(example_headers, example_length, &context);
