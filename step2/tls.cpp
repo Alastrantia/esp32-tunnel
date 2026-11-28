@@ -8,6 +8,7 @@
 #include <cstring>
 /* not using mbedTLS networking stack, had to add this for error constants*/
 #include <mbedtls/net_sockets.h>
+#include "huffman_table.h"
 
 /*
 Command to compile script on my computer:
@@ -138,6 +139,59 @@ int read_prefix_integer(unsigned char *buf, size_t len, int *integer, int prefix
     
     return 0;
 
+}
+
+/* i am fearing this*/
+int decode_huffman(unsigned char *in_buf, size_t len, unsigned char *out_buf, size_t out_buf_capacity, size_t *written_bytes) {
+    size_t byte_counter = 0;
+    unsigned char current_byte = 0;
+    uint32_t current_buffer = 0;
+    uint8_t bit_counter = 0;
+    int written_character_counter = 0;
+
+    /* idea: i resets and stupidly iterates over every byte, while bit_counter and buffer carry over up to 30 bits*/
+
+    while (byte_counter < len) {
+        current_byte = in_buf[byte_counter];
+        /* extract bits from byte starting at MSB*/
+        for (int i = 7; i >= 0; i--) {
+            
+            bool bit = (current_byte >> i) & 0x01;
+            /* shift left by one, then add new bit at the very left with bitwise OR*/
+            current_buffer = current_buffer << 1;
+            current_buffer |= bit;
+            bit_counter++;
+
+            printf("%d", bit);
+
+            for (int code = 0; code < 256; code++) {
+                Huffman_Code current_code = huffman_table[code];
+                /* add char to output buffer if huffman code AND length matches*/
+                if (current_code.code == current_buffer && current_code.code_length == bit_counter) {
+                    if (out_buf_capacity <= (size_t) written_character_counter) {
+                        fprintf(stderr, "fehler beim dekodieren eines huffman-strings: nicht genügend platz im output-buffer");
+                        return 1;
+                    }
+
+                    *(out_buf + written_character_counter) = code;
+                    printf("\ncharacter gefunden: %c\n", code);
+                    written_character_counter++;
+                    
+                    /* reset buffer + counter for next character*/
+                    /* i accidentally reset i to 0 here, jumping to the next byte, which broke it*/
+                    bit_counter = 0;
+                    current_buffer = 0;
+                    break;
+                }
+            }
+        }
+        byte_counter++;
+    }
+    
+    printf("\n");
+    *written_bytes = written_character_counter;
+
+    return 0;
 }
 
 int read_string_literal(unsigned char *buf, size_t buf_len, bool *huffman_used, unsigned char **string_start, size_t *string_length, size_t *used_bytes) {
@@ -370,6 +424,13 @@ int h2_write(unsigned char* request_content, size_t content_length, mbedtls_ssl_
 }
 
 int main() {
+    unsigned char bytes[] = {0xf1, 0xe3, 0xc2, 0xe5, 0xf2, 0x3a, 0x6b, 0xa0, 0xab, 0x90, 0xf4, 0xff};
+    unsigned char output[256];
+    size_t written_bytes;
+
+    decode_huffman(bytes, sizeof(bytes), output, sizeof(output), &written_bytes);
+    printf("dekodierter text: %.*s\n\n", (int) written_bytes, output);
+
     psa_status_t crypto_status = psa_crypto_init();
 
     if (crypto_status != PSA_SUCCESS) {
