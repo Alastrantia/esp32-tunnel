@@ -164,10 +164,16 @@ int decode_huffman(unsigned char *in_buf, size_t len, unsigned char *out_buf, si
 
             printf("%d", bit);
 
-            for (int code = 0; code < 256; code++) {
+            for (int code = 0; code < 257; code++) {
                 Huffman_Code current_code = huffman_table[code];
+
                 /* add char to output buffer if huffman code AND length matches*/
                 if (current_code.code == current_buffer && current_code.code_length == bit_counter) {
+                    if (code == 256) {
+                        fprintf(stderr, "EOS-Zeichen im String enthalten: huffman dekodierung abgebrochen\n");
+                        return 1;
+                    }
+
                     if (out_buf_capacity <= (size_t) written_character_counter) {
                         fprintf(stderr, "fehler beim dekodieren eines huffman-strings: nicht genügend platz im output-buffer");
                         return 1;
@@ -190,6 +196,20 @@ int decode_huffman(unsigned char *in_buf, size_t len, unsigned char *out_buf, si
     
     printf("\n");
     *written_bytes = written_character_counter;
+    printf("übrige bits: %d\n", bit_counter);
+    
+    if (bit_counter > 7) {
+        fprintf(stderr, "zu viele übriggebliebene bits: huffman-dekodierung fehlgeschlagen!\n");
+        return 1;
+    }
+
+    /* make sure all remaining bits are set to one*/
+    if (((1 << bit_counter) - 1) != current_buffer) {
+        fprintf(stderr, "fehler bei huffman-decoding: nicht alle übrigen bits sind 1\n");
+        return 1;
+    }
+
+
 
     return 0;
 }
@@ -424,12 +444,13 @@ int h2_write(unsigned char* request_content, size_t content_length, mbedtls_ssl_
 }
 
 int main() {
-    unsigned char bytes[] = {0xf1, 0xe3, 0xc2, 0xe5, 0xf2, 0x3a, 0x6b, 0xa0, 0xab, 0x90, 0xf4, 0xff};
+    /*unsigned char bytes[] = {0xf1, 0xe3, 0xc2, 0xe5, 0xf2, 0x3a, 0x6b, 0xa0, 0xab, 0x90, 0xf4, 0xff};*/
+    unsigned char bytes[] = {0xff, 0xff, 0xff, 0xff};
     unsigned char output[256];
     size_t written_bytes;
 
     decode_huffman(bytes, sizeof(bytes), output, sizeof(output), &written_bytes);
-    printf("dekodierter text: %.*s\n\n", (int) written_bytes, output);
+    printf("\ndekodierter text: %.*s\n\n", (int) written_bytes, output);
 
     psa_status_t crypto_status = psa_crypto_init();
 
