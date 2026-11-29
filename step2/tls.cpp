@@ -163,7 +163,7 @@ int decode_huffman(unsigned char *in_buf, size_t len, unsigned char *out_buf, si
             current_buffer |= bit;
             bit_counter++;
 
-            printf("%d", bit);
+            /* printf("%d", bit); */
 
             for (int code = 0; code < 257; code++) {
                 Huffman_Code current_code = huffman_table[code];
@@ -181,7 +181,7 @@ int decode_huffman(unsigned char *in_buf, size_t len, unsigned char *out_buf, si
                     }
 
                     *(out_buf + written_character_counter) = code;
-                    printf("\ncharacter gefunden: %c\n", code);
+                    /* printf("\ncharacter gefunden: %c\n", code); */
                     written_character_counter++;
                     
                     /* reset buffer + counter for next character*/
@@ -197,7 +197,7 @@ int decode_huffman(unsigned char *in_buf, size_t len, unsigned char *out_buf, si
     
     printf("\n");
     *written_bytes = written_character_counter;
-    printf("übrige bits: %d\n", bit_counter);
+    /* printf("übrige bits: %d\n", bit_counter); */
     
     if (bit_counter > 7) {
         fprintf(stderr, "zu viele übriggebliebene bits: huffman-dekodierung fehlgeschlagen!\n");
@@ -244,10 +244,10 @@ int read_string_literal(
         return 1;
     }
 
-    printf("string literal dekodiert:\n"
+    /* printf("string literal dekodiert:\n"
     "huffman_bit: %d\n"
     "string-länge: %zu\n"
-    "insgesamter byte-verbrauch: %zu\n\n", *huffman_used, *string_length, *used_bytes);
+    "insgesamter byte-verbrauch: %zu\n\n", *huffman_used, *string_length, *used_bytes); */
 
     unsigned char *string_start = &in_buf[length_used_bytes];
 
@@ -468,8 +468,14 @@ int parse_http_frames(unsigned char *buf, size_t len, bool *is_settings) {
         stream_id = stream_id & mask;
         printf("Stream-ID: %llu\n", stream_id);
 
-        /* that is the header, here i would do something with the payload depending on frame type*/
-        /* for now, ill just skip to the next frame*/
+        // parse header frames!!!
+        if (type_int == 0x01) {
+            if (flags & 0x8 || flags & 0x20) {
+                fprintf(stderr, "fehler: PADDED- und PRIORITY-flags aktuell nicht unterstützt");
+                return 1;
+            }
+            read_header_block(&(buf[i + 9]), (size_t) payload_length);
+        }
         
         i += (9 + payload_length); /* I FORGOT THE LENGTH IS JUST FOR THE PAYLOAD EXCLUDING THE HEADER THOSE +9 TOOK LONG TO FIGURE OUT*/
         frame_counter++;
@@ -583,14 +589,6 @@ int h2_write(unsigned char* request_content, size_t content_length, mbedtls_ssl_
 }
 
 int main() {
-    unsigned char payload[] = {
-    0x40, 0x0a,
-    0x63, 0x75, 0x73, 0x74, 0x6f, 0x6d, 0x2d, 0x6b, 0x65, 0x79, // "custom-key"
-    0x0d,
-    0x63, 0x75, 0x73, 0x74, 0x6f, 0x6d, 0x2d, 0x68, 0x65, 0x61, 0x64, 0x65, 0x72 // "custom-header"
-    };
-    read_header_block(payload, sizeof(payload));
-
     psa_status_t crypto_status = psa_crypto_init();
 
     if (crypto_status != PSA_SUCCESS) {
