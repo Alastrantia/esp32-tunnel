@@ -285,11 +285,11 @@ uint8_t read_header_prefix(uint8_t first_byte, uint8_t *type) {
     // first byte is shifted so only the leftmost 4 bits are kept
     *type = first_byte >> 4;
 
-    if (*type & INDEXED_HEADER_FIELD) return 7;
-    if (*type & LITERAL_HEADER_FIELD_INDEX) return 6;
-    if (*type == LITERAL_HEADER_FIELD_NO_INDEX) return 4;
-    if (*type & LITERAL_HEADER_FIELD_NEVER_INDEX) return 4;
-    if (*type & DYNAMIC_TABLE_SIZE_UPDATE) return 5;
+    if (*type & INDEXED_HEADER_FIELD) {*type = INDEXED_HEADER_FIELD; return 7;}
+    if (*type & LITERAL_HEADER_FIELD_INDEX) {*type = LITERAL_HEADER_FIELD_INDEX; return 6;}
+    if (*type & DYNAMIC_TABLE_SIZE_UPDATE) {*type = DYNAMIC_TABLE_SIZE_UPDATE; return 5;}
+    if (*type & LITERAL_HEADER_FIELD_NEVER_INDEX) {*type = LITERAL_HEADER_FIELD_NEVER_INDEX; return 4;}
+    if (*type == LITERAL_HEADER_FIELD_NO_INDEX) {*type = LITERAL_HEADER_FIELD_NO_INDEX; return 4;}
     
     return 1;
 }
@@ -304,15 +304,17 @@ int read_header_field(unsigned char *buf, size_t leftover_bytes, Table_Entry *he
     // begin by reading prefix integer of the right size for every representation type
     int prefix_integer;
     size_t prefix_used_bytes;
-    read_prefix_integer(&(buf[0]), leftover_bytes, &prefix_integer, prefix_int_size, &prefix_used_bytes);
+    int integer_status= read_prefix_integer(&(buf[0]), leftover_bytes, &prefix_integer, prefix_int_size, &prefix_used_bytes);
+    if (integer_status == 1) return 1;
+
     *current_header_used_bytes += prefix_used_bytes;
 
-    if (representation_type & INDEXED_HEADER_FIELD && prefix_integer == 0) {
+    if (representation_type == INDEXED_HEADER_FIELD && prefix_integer == 0) {
         fprintf(stderr, "fehler beim lesen des header-blocks: indexed header field representation index kann nicht 0 sein!");
         return 1;
     }
 
-    if (representation_type & DYNAMIC_TABLE_SIZE_UPDATE) {
+    if (representation_type == DYNAMIC_TABLE_SIZE_UPDATE) {
         printf("neue maximale größe der dynamischen tabelle: %d", prefix_integer);
         // custom status so main block function knows it shouldnt print a decoded header
         return 2;
@@ -327,7 +329,7 @@ int read_header_field(unsigned char *buf, size_t leftover_bytes, Table_Entry *he
         *header = static_table[prefix_integer - 1];
     }
 
-    if (representation_type & INDEXED_HEADER_FIELD) return 0;
+    if (representation_type == INDEXED_HEADER_FIELD) return 0;
     // types existing beyond this point: all of them have a string to reads
 
 
@@ -336,7 +338,9 @@ int read_header_field(unsigned char *buf, size_t leftover_bytes, Table_Entry *he
     size_t string_length;
     size_t string_used_bytes;
 
-    read_string_literal(&(buf[*current_header_used_bytes]), leftover_bytes, &huffman_used, &string_length, &string_used_bytes, name_buf, name_buf_capacity);
+    int literal_1_status = read_string_literal(&(buf[*current_header_used_bytes]), leftover_bytes, &huffman_used, &string_length, &string_used_bytes, name_buf, name_buf_capacity);
+    if (literal_1_status == 1) return 1;
+
     *current_header_used_bytes += string_used_bytes;
 
     // if the prefix int is an index from the dynamic table: string is header value
@@ -352,8 +356,9 @@ int read_header_field(unsigned char *buf, size_t leftover_bytes, Table_Entry *he
     size_t value_string_length;
     size_t value_string_used_bytes;
 
-    read_string_literal(&(buf[*current_header_used_bytes]), leftover_bytes, &value_huffman_used, &value_string_length, &value_string_used_bytes, value_buf, value_buf_capacity);
+    int literal_2_status = read_string_literal(&(buf[*current_header_used_bytes]), leftover_bytes, &value_huffman_used, &value_string_length, &value_string_used_bytes, value_buf, value_buf_capacity);
     *current_header_used_bytes += value_string_used_bytes;
+    if (literal_2_status == 1) return 1;
 
     (*header).value = (const char *) value_buf;
 
