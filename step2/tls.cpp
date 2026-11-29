@@ -338,7 +338,7 @@ int read_header_field(unsigned char *buf, size_t leftover_bytes, Table_Entry *he
     size_t string_length;
     size_t string_used_bytes;
 
-    int literal_1_status = read_string_literal(&(buf[*current_header_used_bytes]), leftover_bytes, &huffman_used, &string_length, &string_used_bytes, name_buf, name_buf_capacity);
+    int literal_1_status = read_string_literal(&(buf[*current_header_used_bytes]), leftover_bytes - *current_header_used_bytes, &huffman_used, &string_length, &string_used_bytes, name_buf, name_buf_capacity);
     if (literal_1_status == 1) return 1;
 
     *current_header_used_bytes += string_used_bytes;
@@ -356,7 +356,7 @@ int read_header_field(unsigned char *buf, size_t leftover_bytes, Table_Entry *he
     size_t value_string_length;
     size_t value_string_used_bytes;
 
-    int literal_2_status = read_string_literal(&(buf[*current_header_used_bytes]), leftover_bytes, &value_huffman_used, &value_string_length, &value_string_used_bytes, value_buf, value_buf_capacity);
+    int literal_2_status = read_string_literal(&(buf[*current_header_used_bytes]), leftover_bytes - *current_header_used_bytes, &value_huffman_used, &value_string_length, &value_string_used_bytes, value_buf, value_buf_capacity);
     *current_header_used_bytes += value_string_used_bytes;
     if (literal_2_status == 1) return 1;
 
