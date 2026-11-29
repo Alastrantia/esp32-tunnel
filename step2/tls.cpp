@@ -9,6 +9,7 @@
 /* not using mbedTLS networking stack, had to add this for error constants*/
 #include <mbedtls/net_sockets.h>
 #include "huffman_table.h"
+#include "static_table.h"
 
 /*
 Command to compile script on my computer:
@@ -268,6 +269,103 @@ int read_string_literal(
     return 0;
 }
 
+/* definitions for header field representations*/
+#define INDEXED_HEADER_FIELD 0b1000
+#define LITERAL_HEADER_FIELD_INDEX 0b0100
+#define LITERAL_HEADER_FIELD_NO_INDEX 0b0000
+#define LITERAL_HEADER_FIELD_NEVER_INDEX 0b0001
+#define DYNAMIC_TABLE_SIZE_UPDATE 0b0010
+
+// time to start segmenting everything into mini functions
+uint8_t read_header_prefix(uint8_t first_byte, uint8_t *type) {
+    // first byte is shifted so only the leftmost 4 bits are kept
+    *type = first_byte >> 4;
+
+    if (*type & INDEXED_HEADER_FIELD) return 7;
+    if (*type & LITERAL_HEADER_FIELD_INDEX) return 6;
+    if (*type == LITERAL_HEADER_FIELD_NO_INDEX) return 4;
+    if (*type & LITERAL_HEADER_FIELD_NEVER_INDEX) return 4;
+    if (*type & DYNAMIC_TABLE_SIZE_UPDATE) return 5;
+    
+    return 1;
+}
+
+/* read HPACK-encoded header block */
+int read_header_block(unsigned char *buf, size_t len) {
+    int current_header_used_bytes = 0;
+    Table_Entry header;
+
+    for (size_t i = 0; i < len; i += current_header_used_bytes) {
+        if ((size_t) i >= len) {
+            fprintf(stderr, "bytes passen nicht alle in den puffer!");
+            return 1;
+        }
+
+        uint8_t representation_type;
+        uint8_t prefix_int_size = read_header_prefix(buf[i], &representation_type);
+
+        // count total bytes used for this header representation
+        current_header_used_bytes = 0;
+        
+        // begin by reading prefix integer of the right size for every representation type
+        int prefix_integer;
+        size_t prefix_used_bytes;
+        read_prefix_integer(&(buf[i]), len - i, &prefix_integer, prefix_int_size, &prefix_used_bytes);
+        current_header_used_bytes += prefix_used_bytes;
+
+        if (representation_type & INDEXED_HEADER_FIELD && prefix_integer == 0) {
+            fprintf(stderr, "fehler beim lesen des header-blocks: indexed header field representation index kann nicht 0 sein!");
+            return 1;
+        }
+
+        if (representation_type & DYNAMIC_TABLE_SIZE_UPDATE) {
+            printf("neue maximale größe der dynamischen tabelle: %d", prefix_integer);
+            continue;
+        }
+
+        header = static_table[prefix_integer + 1];
+
+        if (representation_type & INDEXED_HEADER_FIELD) continue;
+        // types existing beyond this point: all of them have a string to reads
+
+        if (prefix_integer > 61) {
+            fprintf(stderr, "index %d nicht möglich, keine dynamische tabelle!", prefix_integer);
+            return 1;
+        }
+
+        /* unused function outputs, MAYBE: add compatibility for nullptrs in function to avoid this*/
+        bool huffman_used;
+        size_t string_length;
+        size_t string_used_bytes;
+
+        unsigned char out_buf[256];
+        read_string_literal(&(buf[i + current_header_used_bytes]), len - i, &huffman_used, &string_length, &string_used_bytes, out_buf, sizeof(out_buf));
+        current_header_used_bytes += string_used_bytes;
+
+        // if the prefix int is an index from the dynamic table: string is header value
+        if (prefix_integer != 0) {
+            header.value = (const char *) out_buf;
+            continue;
+        }
+
+        // if it isn't, there's a second string for the value
+        header.name = (const char *) out_buf;
+
+        bool value_huffman_used;
+        size_t value_string_length;
+        size_t value_string_used_bytes;
+
+        unsigned char value_buf[256];
+        read_string_literal(&(buf[i + current_header_used_bytes]), len - i, &value_huffman_used, &value_string_length, &value_string_used_bytes, value_buf, sizeof(value_buf));
+        current_header_used_bytes += value_string_used_bytes;
+
+        header.value = (const char *) value_buf;
+
+        printf("Dekodierter Header: %s: %s\n", header.name, header.value);
+    }
+    return 0;
+}
+
 /* creates a blank settings frame with the ACK flag set*/
 int ack_settings(unsigned char *ack_frame) {
     char frame[] = {0x00, 0x00, 0x00, 0x04, 0x01, 0x00, 0x00, 0x00, 0x00};
@@ -462,13 +560,13 @@ int h2_write(unsigned char* request_content, size_t content_length, mbedtls_ssl_
 }
 
 int main() {
-    /*unsigned char bytes[] = {0xf1, 0xe3, 0xc2, 0xe5, 0xf2, 0x3a, 0x6b, 0xa0, 0xab, 0x90, 0xf4, 0xff};*/
-    unsigned char bytes[] = {0xff, 0xff, 0xff, 0xff};
-    unsigned char output[256];
-    size_t written_bytes;
-
-    decode_huffman(bytes, sizeof(bytes), output, sizeof(output), &written_bytes);
-    printf("\ndekodierter text: %.*s\n\n", (int) written_bytes, output);
+    unsigned char payload[] = {
+    0x40, 0x0a,
+    0x63, 0x75, 0x73, 0x74, 0x6f, 0x6d, 0x2d, 0x6b, 0x65, 0x79, // "custom-key"
+    0x0d,
+    0x63, 0x75, 0x73, 0x74, 0x6f, 0x6d, 0x2d, 0x68, 0x65, 0x61, 0x64, 0x65, 0x72 // "custom-header"
+    };
+    read_header_block(payload, sizeof(payload));
 
     psa_status_t crypto_status = psa_crypto_init();
 
