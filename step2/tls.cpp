@@ -300,22 +300,24 @@ struct Dynamic_Table_Entry {
 };
 
 // inserts new table_entry at index 62 and moves all existing entries down
-int add_dynamic_table_entry(Dynamic_Table_Entry *table, size_t table_size, const char *name_buf, const char *value_buf) {
+int add_dynamic_table_entry(Dynamic_Table_Entry *table, size_t table_size, const char *name, const char *value) {
     // first index is dropped
-    for (int i = table_size - 1; i <= 0; i--) {
+    for (int i = table_size - 1; i > 62; i--) {
         table[i] = table[i - 1];
     }
 
     Dynamic_Table_Entry header;
+    size_t field_1_len = strlen(name);
+    size_t field_2_len = strlen(value);
 
-    if (strlen((const char *) header.name) > sizeof(header.name) || strlen((const char *) header.value) > sizeof(header.value)) {
+    if (field_1_len >= sizeof(header.name) || field_2_len >= sizeof(header.value)) {
         fprintf(stderr, "fehler: header-felder passen nicht in puffer der dynamischen tabelle");
         return 1;
     }
 
     // only copy actual length of header values + nullterminator instead of 256
-    memcpy(&header.name, name_buf, strlen((const char *) header.name) + 1);
-    memcpy(&header.value, value_buf, strlen((const char *) header.value) + 1);
+    memcpy(&header.name, name, field_1_len + 1);
+    memcpy(&header.value, value, field_2_len + 1);
     
     table[62] = header;
 
@@ -357,9 +359,9 @@ int read_header_field(unsigned char *buf, size_t leftover_bytes, Table_Entry *he
             return 1;
         }
 
-        Dynamic_Table_Entry entry = dynamic_table[prefix_integer];
-        header->name = (const char *) entry.name;
-        header->value = (const char *) entry.value;
+        // remove local variable entry: pointers in header would still point to local variable that is gone after function call
+        header->name = (const char *) dynamic_table[prefix_integer].name;
+        header->value = (const char *) dynamic_table[prefix_integer].value;
     }
 
     if (*representation_type == INDEXED_HEADER_FIELD) return 0;
@@ -417,7 +419,7 @@ int read_header_block(unsigned char *buf, size_t len, Dynamic_Table_Entry *dynam
 
         // add new entries to dynamic table for literal header fields with incremental indexing
         if (representation_type == LITERAL_HEADER_FIELD_INDEX) {
-            int dynamic_status = add_dynamic_table_entry(dynamic_table, table_size, (const char *) name_buf, (const char *) value_buf);
+            int dynamic_status = add_dynamic_table_entry(dynamic_table, table_size, header.name, header.value);
             if (dynamic_status != 0) return 1;
 
             printf("neuer eintrag in der dynamischen tabelle angelegt↓\n");
