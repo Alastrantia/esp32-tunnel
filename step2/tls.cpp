@@ -299,11 +299,17 @@ struct Dynamic_Table_Entry {
     unsigned char value[256];
 };
 
+// i am tired of passing down hundreds of parameters so i will start doing THIS
+struct Table_Info {
+    Dynamic_Table_Entry entries[4096];
+    size_t used_entries;
+};
+
 // inserts new table_entry at index 62 and moves all existing entries down
-int add_dynamic_table_entry(Dynamic_Table_Entry *table, size_t table_size, const char *name, const char *value) {
+int add_dynamic_table_entry(Table_Info *table, const char *name, const char *value) {
     // first index is dropped
-    for (int i = table_size - 1; i > 62; i--) {
-        table[i] = table[i - 1];
+    for (int i = 62 + table->used_entries; i > 62; i--) {
+        table->entries[i] = table->entries[i - 1];
     }
 
     Dynamic_Table_Entry header;
@@ -319,12 +325,13 @@ int add_dynamic_table_entry(Dynamic_Table_Entry *table, size_t table_size, const
     memcpy(&header.name, name, field_1_len + 1);
     memcpy(&header.value, value, field_2_len + 1);
     
-    table[62] = header;
+    table->entries[62] = header;
+    table->used_entries += 1;
 
     return 0;
 }
 
-int read_header_field(unsigned char *buf, size_t leftover_bytes, Table_Entry *header, size_t *current_header_used_bytes, unsigned char *name_buf, unsigned char *value_buf, size_t name_buf_capacity, size_t value_buf_capacity, Dynamic_Table_Entry *dynamic_table, size_t table_size, uint8_t *representation_type) {
+int read_header_field(unsigned char *buf, size_t leftover_bytes, Table_Entry *header, size_t *current_header_used_bytes, unsigned char *name_buf, unsigned char *value_buf, size_t name_buf_capacity, size_t value_buf_capacity, Table_Info *dynamic_table, uint8_t *representation_type) {
     uint8_t prefix_int_size = read_header_prefix(buf[0], representation_type);
 
     // count total bytes used for this header representation
@@ -354,14 +361,14 @@ int read_header_field(unsigned char *buf, size_t leftover_bytes, Table_Entry *he
     }
 
     if (prefix_integer > 61) {
-        if ((size_t) prefix_integer > table_size) {
-            fprintf(stderr, "index für INDEXED_HEADER_FIELD größer als dynamic table: abruf nicht möglich");
+        if ((size_t) prefix_integer > 61 + dynamic_table->used_entries) {
+            fprintf(stderr, "index für INDEXED_HEADER_FIELD größer als höchster eintrag in dynamic table: abruf nicht möglich\n");
             return 1;
         }
 
         // remove local variable entry: pointers in header would still point to local variable that is gone after function call
-        header->name = (const char *) dynamic_table[prefix_integer].name;
-        header->value = (const char *) dynamic_table[prefix_integer].value;
+        header->name = (const char *) dynamic_table->entries[prefix_integer].name;
+        header->value = (const char *) dynamic_table->entries[prefix_integer].value;
     }
 
     if (*representation_type == INDEXED_HEADER_FIELD) return 0;
@@ -401,7 +408,7 @@ int read_header_field(unsigned char *buf, size_t leftover_bytes, Table_Entry *he
 }
 
 /* read HPACK-encoded header block */
-int read_header_block(unsigned char *buf, size_t len, Dynamic_Table_Entry *dynamic_table, size_t table_size) {
+int read_header_block(unsigned char *buf, size_t len, Table_Info *dynamic_table) {
     size_t current_header_used_bytes = 0;
     Table_Entry header;
     unsigned char name_buf[256];
@@ -414,21 +421,20 @@ int read_header_block(unsigned char *buf, size_t len, Dynamic_Table_Entry *dynam
         }
 
         uint8_t representation_type;
-        int status = read_header_field(&(buf[i]), len - i, &header, &current_header_used_bytes, name_buf, value_buf, sizeof(name_buf), sizeof(value_buf), dynamic_table, table_size, &representation_type);
+        int status = read_header_field(&(buf[i]), len - i, &header, &current_header_used_bytes, name_buf, value_buf, sizeof(name_buf), sizeof(value_buf), dynamic_table, &representation_type);
         if (status == 1) return 1;
+
+        if (status == 0) {
+            printf("Dekodierter Header: %s: %s\n", header.name, header.value);
+        }
 
         // add new entries to dynamic table for literal header fields with incremental indexing
         if (representation_type == LITERAL_HEADER_FIELD_INDEX) {
-            int dynamic_status = add_dynamic_table_entry(dynamic_table, table_size, header.name, header.value);
+            int dynamic_status = add_dynamic_table_entry(dynamic_table, header.name, header.value);
             if (dynamic_status != 0) return 1;
 
-            printf("neuer eintrag in der dynamischen tabelle angelegt↓\n");
+            printf("neuer eintrag in der dynamischen tabelle angelegt\n");
         }
-        
-        if (status != 2) {
-            printf("Dekodierter Header: %s: %s\n", header.name, header.value);
-        }
-        
     }
     return 0;
 }
@@ -470,7 +476,7 @@ int example_com_headers(unsigned char *headers_frame, size_t *len) {
     return 0;
 }
 
-int parse_http_frames(unsigned char *buf, size_t len, bool *is_settings, Dynamic_Table_Entry *dynamic_table) {
+int parse_http_frames(unsigned char *buf, size_t len, bool *is_settings, Table_Info *dynamic_table) {
     
     uint64_t i = 0;
     int frame_counter = 0;
@@ -518,7 +524,7 @@ int parse_http_frames(unsigned char *buf, size_t len, bool *is_settings, Dynamic
                 fprintf(stderr, "fehler: PADDED- und PRIORITY-flags aktuell nicht unterstützt");
                 return 1;
             }
-            read_header_block(&(buf[i + 9]), (size_t) payload_length, dynamic_table, 4096);
+            read_header_block(&(buf[i + 9]), (size_t) payload_length, dynamic_table);
         }
         
         i += (9 + payload_length); /* I FORGOT THE LENGTH IS JUST FOR THE PAYLOAD EXCLUDING THE HEADER THOSE +9 TOOK LONG TO FIGURE OUT*/
@@ -633,6 +639,18 @@ int h2_write(unsigned char* request_content, size_t content_length, mbedtls_ssl_
 }
 
 int main() {
+    // define dynamic table to be used for HPACK here, passed down to the header field parser
+    Table_Info dynamic_table;
+    dynamic_table.used_entries = 0;
+
+    // C3.1 and C3.2 tests for HPACK from the RFC appendix
+    unsigned char test[] = {0x82, 0x86, 0x84, 0x41, 0x0f, 0x77, 0x77, 0x77, 0x2e, 0x65, 0x78, 0x61, 0x6d, 0x70, 0x6c, 0x65, 0x2e, 0x63, 0x6f, 0x6d};
+    unsigned char test_1[] = {0x82, 0x86, 0x84, 0xbe, 0x58, 0x08, 0x6e, 0x6f, 0x2d, 0x63, 0x61, 0x63, 0x68, 0x65};
+    // unsigned char test[] = {0xbe};
+
+    read_header_block(test, sizeof(test), &dynamic_table);
+    read_header_block(test_1, sizeof(test_1), &dynamic_table);
+
     psa_status_t crypto_status = psa_crypto_init();
 
     if (crypto_status != PSA_SUCCESS) {
@@ -804,9 +822,6 @@ int main() {
     ssize_t recv_status = 1;
     ssize_t total_byte_count = 0;
 
-    // define dynamic table to be used for HPACK here, passed down to the header field parser
-    Dynamic_Table_Entry dynamic_table[4096];
-
     while (recv_status != MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
         recv_status = mbedtls_ssl_read(&context, response_buffer, sizeof(response_buffer));
         printf("ssl_read gab zurück: -0x%04zx\n", -recv_status);
@@ -833,7 +848,7 @@ int main() {
             printf("pufffer:\n %.*s\n\n", (int) recv_status, response_buffer);
             hexdump(response_buffer, (uint64_t) recv_status);
             bool is_settings = 0;
-            parse_http_frames(response_buffer, (size_t) recv_status, &is_settings, dynamic_table);
+            parse_http_frames(response_buffer, (size_t) recv_status, &is_settings, &dynamic_table);
 
             if (is_settings) {
                 h2_write(ack_frame, sizeof(ack_frame), &context);
