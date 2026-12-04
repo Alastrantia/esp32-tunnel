@@ -309,7 +309,25 @@ struct Table_Info {
 
 // inserts new table_entry at index 62 and moves all existing entries down
 int add_dynamic_table_entry(Table_Info *table, const char *name, const char *value) {
-    size_t new_entry_size = strlen(name) + strlen(value) + 32;
+    // IMPORTANT: move copying to the local header UP!!!!!
+    /* if field name comes from the table and value is new, old field name may be DISCARDED and rest be SHIFTED
+      before new VALUE is inserted, may result in WRONG header-name and header-value pairs!
+    */
+    // if i had read the RFC 4.4 section more carefully i would have known!
+    Dynamic_Table_Entry header;
+    size_t field_1_len = strlen(name);
+    size_t field_2_len = strlen(value);
+
+    if (field_1_len >= sizeof(header.name) || field_2_len >= sizeof(header.value)) {
+        fprintf(stderr, "fehler: header-felder passen nicht in puffer der dynamischen tabelle");
+        return 1;
+    }
+
+    // only copy actual length of header values + nullterminator instead of 256
+    memcpy(&header.name, name, field_1_len + 1);
+    memcpy(&header.value, value, field_2_len + 1);
+
+    size_t new_entry_size = field_1_len + field_2_len + 32;
     // printf("größe des neuen eintrags: %zu\n", new_entry_size);
 
     // if the new entry would make the table exceed its maximum size, the oldest element is deleted until there is enough space again
@@ -338,19 +356,6 @@ int add_dynamic_table_entry(Table_Info *table, const char *name, const char *val
     for (int i = 62 + table->used_entries; i > 62; i--) {
         table->entries[i] = table->entries[i - 1];
     }
-
-    Dynamic_Table_Entry header;
-    size_t field_1_len = strlen(name);
-    size_t field_2_len = strlen(value);
-
-    if (field_1_len >= sizeof(header.name) || field_2_len >= sizeof(header.value)) {
-        fprintf(stderr, "fehler: header-felder passen nicht in puffer der dynamischen tabelle");
-        return 1;
-    }
-
-    // only copy actual length of header values + nullterminator instead of 256
-    memcpy(&header.name, name, field_1_len + 1);
-    memcpy(&header.value, value, field_2_len + 1);
     
     table->entries[62] = header;
     table->used_entries += 1;
@@ -666,20 +671,14 @@ int h2_write(unsigned char* request_content, size_t content_length, mbedtls_ssl_
     return 0;
 }
 
-int main() {
-    // define dynamic table to be used for HPACK here, passed down to the header field parser
-    Table_Info dynamic_table;
-    dynamic_table.used_entries = 0;
-    dynamic_table.max_size = 256;
-    dynamic_table.used_bytes = 0;
-
+int test_dynamic_table(Table_Info *dynamic_table) {
     // C3.1 and C3.2 tests for HPACK from the RFC appendix
-    // unsigned char test_3_1[] = {0x82, 0x86, 0x84, 0x41, 0x0f, 0x77, 0x77, 0x77, 0x2e, 0x65, 0x78, 0x61, 0x6d, 0x70, 0x6c, 0x65, 0x2e, 0x63, 0x6f, 0x6d};
-    // unsigned char test_3_2[] = {0x82, 0x86, 0x84, 0xbe, 0x58, 0x08, 0x6e, 0x6f, 0x2d, 0x63, 0x61, 0x63, 0x68, 0x65};
-    // unsigned char test[] = {0xbe};
+    unsigned char test_3_1[] = {0x82, 0x86, 0x84, 0x41, 0x0f, 0x77, 0x77, 0x77, 0x2e, 0x65, 0x78, 0x61, 0x6d, 0x70, 0x6c, 0x65, 0x2e, 0x63, 0x6f, 0x6d};
+    unsigned char test_3_2[] = {0x82, 0x86, 0x84, 0xbe, 0x58, 0x08, 0x6e, 0x6f, 0x2d, 0x63, 0x61, 0x63, 0x68, 0x65};
+    unsigned char test[] = {0xbe};
 
-    // read_header_block(test_3_1, sizeof(test_3_1), &dynamic_table);
-    // read_header_block(test_3_2, sizeof(test_3_2), &dynamic_table);
+    read_header_block(test_3_1, sizeof(test_3_1), dynamic_table);
+    read_header_block(test_3_2, sizeof(test_3_2), dynamic_table);
 
     // C5.1 - 5.3 from RFC
     // expected table size: 222
@@ -693,24 +692,43 @@ int main() {
     // expected table size: 222 (i wasted so much time thinking something was wrong when the size didnt change....)
     unsigned char test_5_2[] = {0x48, 0x03, 0x33, 0x30, 0x37, 0xc1, 0xc0, 0xbf};
 
+    // test for WARNING in RFC 4.4!!!
+    unsigned char test_extra[] = {
+        0x7f, 0x02, 0x0a, 0x6d, 0x61, 0x78, 0x2d, 0x61, 0x67, 0x65, 0x3d, 0x36, 0x30, 0xbe
+    };
+
     // expected table size: 215
     unsigned char test_5_3[] = {
-    0x88, 0xc1, 0x61, 0x1d, 0x4d, 0x6f, 0x6e, 0x2c, 0x20, 0x32, 0x31, 0x20, 0x4f, 0x63, 0x74, 0x20,
-    0x32, 0x30, 0x31, 0x33, 0x20, 0x32, 0x30, 0x3a, 0x31, 0x33, 0x3a, 0x32, 0x32, 0x20, 0x47, 0x4d,
-    0x54, 0xc0, 0x5a, 0x04, 0x67, 0x7a, 0x69, 0x70, 0x77, 0x38, 0x66, 0x6f, 0x6f, 0x3d, 0x41, 0x53,
-    0x44, 0x4a, 0x4b, 0x48, 0x51, 0x4b, 0x42, 0x5a, 0x58, 0x4f, 0x51, 0x57, 0x45, 0x4f, 0x50, 0x49,
-    0x55, 0x41, 0x58, 0x51, 0x57, 0x45, 0x4f, 0x49, 0x55, 0x3b, 0x20, 0x6d, 0x61, 0x78, 0x2d, 0x61,
-    0x67, 0x65, 0x3d, 0x33, 0x36, 0x30, 0x30, 0x3b, 0x20, 0x76, 0x65, 0x72, 0x73, 0x69, 0x6f, 0x6e,
-    0x3d, 0x31
+        0x88, 0xc1, 0x61, 0x1d, 0x4d, 0x6f, 0x6e, 0x2c, 0x20, 0x32, 0x31, 0x20, 0x4f, 0x63, 0x74, 0x20,
+        0x32, 0x30, 0x31, 0x33, 0x20, 0x32, 0x30, 0x3a, 0x31, 0x33, 0x3a, 0x32, 0x32, 0x20, 0x47, 0x4d,
+        0x54, 0xc0, 0x5a, 0x04, 0x67, 0x7a, 0x69, 0x70, 0x77, 0x38, 0x66, 0x6f, 0x6f, 0x3d, 0x41, 0x53,
+        0x44, 0x4a, 0x4b, 0x48, 0x51, 0x4b, 0x42, 0x5a, 0x58, 0x4f, 0x51, 0x57, 0x45, 0x4f, 0x50, 0x49,
+        0x55, 0x41, 0x58, 0x51, 0x57, 0x45, 0x4f, 0x49, 0x55, 0x3b, 0x20, 0x6d, 0x61, 0x78, 0x2d, 0x61,
+        0x67, 0x65, 0x3d, 0x33, 0x36, 0x30, 0x30, 0x3b, 0x20, 0x76, 0x65, 0x72, 0x73, 0x69, 0x6f, 0x6e,
+        0x3d, 0x31
     };  
-    
-    read_header_block(test_5_1, sizeof(test_5_1), &dynamic_table);
-    printf("größe der dynamischen tabelle nach C5.1: %zu\n\n", dynamic_table.used_bytes);
-    read_header_block(test_5_2, sizeof(test_5_2), &dynamic_table);
-    printf("größe der dynamischen tabelle nach C5.2: %zu\n\n", dynamic_table.used_bytes);
-    read_header_block(test_5_3, sizeof(test_5_3), &dynamic_table);
-    printf("größe der dynamischen tabelle nach C5.3: %zu\n\n", dynamic_table.used_bytes);
 
+    
+    read_header_block(test_5_1, sizeof(test_5_1), dynamic_table);
+    printf("größe der dynamischen tabelle nach C5.1: %zu\n\n", dynamic_table->used_bytes);
+    read_header_block(test_5_2, sizeof(test_5_2), dynamic_table);
+    printf("größe der dynamischen tabelle nach C5.2: %zu\n\n", dynamic_table->used_bytes);
+    read_header_block(test_extra, sizeof(test_extra), dynamic_table);
+    printf("größe der dynamischen tabelle nach Extra-Test: %zu\n\n", dynamic_table->used_bytes);
+    read_header_block(test_5_3, sizeof(test_5_3), dynamic_table);
+    printf("größe der dynamischen tabelle nach C5.3: %zu\n\n", dynamic_table->used_bytes);
+
+    
+}
+
+int main() {
+    // define dynamic table to be used for HPACK here, passed down to the header field parser
+    Table_Info dynamic_table;
+    dynamic_table.used_entries = 0;
+    dynamic_table.max_size = 256;
+    dynamic_table.used_bytes = 0;
+
+    test_dynamic_table(&dynamic_table);
 
     psa_status_t crypto_status = psa_crypto_init();
 
