@@ -19,6 +19,7 @@ clang++ -Wall -Wextra -std=c++17 -o tls tls.cpp -I /opt/homebrew/opt/mbedtls/inc
 #define HOSTNAME "example.com"
 #define PORT "443"
 #define CERT_FILE_PATH "root.pem"
+#define MAX_DYNAMIC_TABLE_SIZE 4096 // bytes as defined in the RFC
 
 int my_send(void *ctx, const unsigned char *buf, size_t len) {
     /* at least i learned that you cant just dereference void* pointers, so you need to cast it as a type-pointer and then dereference that!*/
@@ -304,8 +305,29 @@ struct Table_Info {
     Dynamic_Table_Entry entries[4096];
     size_t used_entries;
     size_t used_bytes; // 256 + 256 + 32 bytes per entry at current sizes
-    size_t max_size; // also in BYTES, not entries
+    size_t max_size; // also in BYTES, not entries, this is the VARIABLE one that can be changed at runtime!
+    size_t max_rfc_size; // maximum size as defined in the RFC! 4096 BYTES!
 };
+
+// throw out old entries until table->used_bytes is below target size
+int make_table_smaller(Table_Info *table, size_t target_size) {
+    while (table->used_bytes > target_size) {
+        // printf("%zu + %zu > %zu\n", table->used_bytes, new_entry_size, table->max_size);
+        const char* oldest_entry_name = (const char *) table->entries[61 + table->used_entries].name;
+        const char* oldest_entry_value = (const char *) table->entries[61 + table->used_entries].value;
+
+        size_t oldest_entry_size = strlen(oldest_entry_name) + strlen(oldest_entry_value) + 32;
+        // printf("oldest entry: %s: %s, %zu\n", oldest_entry_name, oldest_entry_value, oldest_entry_size);
+        
+        // replace the entry with an empty struct
+        table->entries[61 + table->used_entries] = {};
+        table->used_bytes -= oldest_entry_size;
+        table->used_entries--;
+
+        // printf("eintrag %zu entfernt! %zu bytes freigeworden! neue tabellengröße %zu\n", 61 + table->used_entries, oldest_entry_size, table->used_bytes);
+    }
+    return 0;
+}
 
 // inserts new table_entry at index 62 and moves all existing entries down
 int add_dynamic_table_entry(Table_Info *table, const char *name, const char *value) {
@@ -330,27 +352,15 @@ int add_dynamic_table_entry(Table_Info *table, const char *name, const char *val
     size_t new_entry_size = field_1_len + field_2_len + 32;
     // printf("größe des neuen eintrags: %zu\n", new_entry_size);
 
-    // if the new entry would make the table exceed its maximum size, the oldest element is deleted until there is enough space again
-    while (table->used_bytes + new_entry_size > table->max_size) {
-        // printf("%zu + %zu > %zu\n", table->used_bytes, new_entry_size, table->max_size);
-        const char* oldest_entry_name = (const char *) table->entries[61 + table->used_entries].name;
-        const char* oldest_entry_value = (const char *) table->entries[61 + table->used_entries].value;
-
-        size_t oldest_entry_size = strlen(oldest_entry_name) + strlen(oldest_entry_value) + 32;
-        // printf("oldest entry: %s: %s, %zu\n", oldest_entry_name, oldest_entry_value, oldest_entry_size);
-        
-        // replace the entry with an empty struct
-        table->entries[61 + table->used_entries] = {};
-        table->used_bytes -= oldest_entry_size;
-        table->used_entries--;
-
-        // printf("eintrag %zu entfernt! %zu bytes freigeworden! neue tabellengröße %zu\n", 61 + table->used_entries, oldest_entry_size, table->used_bytes);
-    }
-
-    // empty the table if the size of the entry to be added exceeds the entire table size, in which case the above would already have emptied the table
+    // empty the table if the size of the entry to be added exceeds the entire table size
     if (new_entry_size > table->max_size) {
+        table->used_entries = 0;
+        table->used_bytes = 0;
         return 0;
     }
+
+    // if the new entry would make the table exceed its maximum size, the oldest element is deleted until there is enough space again
+    make_table_smaller(table, table->max_size - new_entry_size);    
 
     // first index is dropped
     for (int i = 62 + table->used_entries; i > 62; i--) {
@@ -384,6 +394,13 @@ int read_header_field(unsigned char *buf, size_t leftover_bytes, Table_Entry *he
     }
 
     if (*representation_type == DYNAMIC_TABLE_SIZE_UPDATE) {
+        if ((size_t) prefix_integer > dynamic_table->max_rfc_size) {
+            fprintf(stderr, "größe der dynamischen tabelle konnte nicht geändert werden: größer als %zu bytes", dynamic_table->max_rfc_size);
+            return 1;
+        }
+
+        dynamic_table->max_size = (size_t) prefix_integer;
+        make_table_smaller(dynamic_table, dynamic_table->max_size);
         printf("neue maximale größe der dynamischen tabelle: %d", prefix_integer);
         // custom status so main block function knows it shouldnt print a decoded header
         return 2;
@@ -705,7 +722,7 @@ int test_dynamic_table(Table_Info *dynamic_table) {
         0x55, 0x41, 0x58, 0x51, 0x57, 0x45, 0x4f, 0x49, 0x55, 0x3b, 0x20, 0x6d, 0x61, 0x78, 0x2d, 0x61,
         0x67, 0x65, 0x3d, 0x33, 0x36, 0x30, 0x30, 0x3b, 0x20, 0x76, 0x65, 0x72, 0x73, 0x69, 0x6f, 0x6e,
         0x3d, 0x31
-    };  
+    };
 
     
     read_header_block(test_5_1, sizeof(test_5_1), dynamic_table);
@@ -726,6 +743,7 @@ int main() {
     dynamic_table.used_entries = 0;
     dynamic_table.max_size = 256;
     dynamic_table.used_bytes = 0;
+    dynamic_table.max_rfc_size = MAX_DYNAMIC_TABLE_SIZE;
 
     test_dynamic_table(&dynamic_table);
 
