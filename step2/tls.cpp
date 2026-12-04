@@ -675,7 +675,6 @@ int test_dynamic_table(Table_Info *dynamic_table) {
     // C3.1 and C3.2 tests for HPACK from the RFC appendix
     unsigned char test_3_1[] = {0x82, 0x86, 0x84, 0x41, 0x0f, 0x77, 0x77, 0x77, 0x2e, 0x65, 0x78, 0x61, 0x6d, 0x70, 0x6c, 0x65, 0x2e, 0x63, 0x6f, 0x6d};
     unsigned char test_3_2[] = {0x82, 0x86, 0x84, 0xbe, 0x58, 0x08, 0x6e, 0x6f, 0x2d, 0x63, 0x61, 0x63, 0x68, 0x65};
-    unsigned char test[] = {0xbe};
 
     read_header_block(test_3_1, sizeof(test_3_1), dynamic_table);
     read_header_block(test_3_2, sizeof(test_3_2), dynamic_table);
@@ -718,7 +717,7 @@ int test_dynamic_table(Table_Info *dynamic_table) {
     read_header_block(test_5_3, sizeof(test_5_3), dynamic_table);
     printf("größe der dynamischen tabelle nach C5.3: %zu\n\n", dynamic_table->used_bytes);
 
-    
+    return 0;
 }
 
 int main() {
