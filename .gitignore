@@ -5,6 +5,7 @@
 # compiled programs (files without an extension inside step folders)
 /step*/*
 !/step*/*.*
+!/step2/certs
 /step0/test.txt
 *.dSYM/
 *.o
