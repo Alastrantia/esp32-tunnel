@@ -41,7 +41,7 @@ a functional HTTP/2 client written in C++ with mbedTLS and POSIX sockets :)
 
 ### Download:
 Go to the RELEASES section to download the executable\
-**ONLY FOR macOS, ONLY FOR VERSION 26.0 AND UP**\
+**ONLY FOR macOS ON APPLE SILICON, ONLY FOR VERSION 26.0 AND UP**\
 after unpacking the ZIP, open a new terminal window in the unzipped folder and run
 ```
 ./tls
