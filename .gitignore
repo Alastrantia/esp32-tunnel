@@ -6,6 +6,7 @@
 /step*/*
 !/step*/*.*
 !/step2/certs
+!Makefile
 /step0/test.txt
 *.dSYM/
 *.o
