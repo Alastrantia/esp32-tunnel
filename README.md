@@ -42,10 +42,18 @@ a functional HTTP/2 client written in C++ with mbedTLS and POSIX sockets :)
 ### Download:
 Go to the RELEASES section to download the executable\
 **ONLY FOR macOS ON APPLE SILICON, ONLY FOR VERSION 26.0 AND UP**\
-after unpacking the ZIP, open a new terminal window in the unzipped folder and run
+after unpacking the ZIP, open a new terminal window in the unzipped folder and run this:
+```
+xattr -d com.apple.quarantine tls
+```
+(You need to trust the program because I don't have a paid Apple Developer account. If you don't want to, build yourself as described below.)
+
+to actually start the program, run:
 ```
 ./tls
 ```
+
+Note: The program keeps running even after the server finished their response. Just close it with Ctrl+C.
 
 ### How to build yourself:
 There is a Makefile in step2/, **Please be aware that it assumes you are on an Apple Silicon macOS computer using clang!**
