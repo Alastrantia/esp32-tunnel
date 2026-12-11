@@ -33,9 +33,13 @@ uint64_t combine_bytes(unsigned char *buf, size_t len) {
     }
 
     uint64_t total_value = 0;
+    // looping from right to left
     for (int i = len; i > 0; i--) {
+        // and then taking the actual bytes from left to right
         unsigned char current_byte = buf[len - i];
         /* printf("aktuelles byte in dezimal: %d, in hex: %0x \n", current_byte, current_byte); */
+
+        //  current byte is shifted left by 8 * i-1, i starts high and goes down, so shifts get lower every byte
         total_value |= ((uint64_t)current_byte << (8 * (i - 1)));
     }
 
