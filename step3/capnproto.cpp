@@ -1,5 +1,33 @@
 #include <cstdint>
 #include <cstdio>
+#include "hexdump.h"
+#include <cstdarg>
+
+// ANSI effect numbers
+// my personal selection of useful ones
+#define FAT 1
+#define WEAK 2
+#define CURSIVE 3
+#define UNDERLINED 4
+#define STRIKETHROUGH 9
+uint8_t heading_effects[] = {FAT, UNDERLINED, 32};
+
+// i want nicer console outputs so this function wraps strings in ANSI codes
+// this is a form of procrastination
+void nice_print(uint8_t *type_array, size_t type_array_size, const char* string,  ...) {
+    for (size_t i = 0; i < type_array_size; i++) {
+        // ANSI end code is usually ANSI start code + 20, except for colors
+        printf("\033[%dm", type_array[i]);
+    }
+
+    va_list additional_args;
+    va_start(additional_args, string);
+    vprintf(string, additional_args);
+    va_end(additional_args);
+
+    // end all codes afterwards
+    printf("\033[0m");
+}
 
 
 //adoption of the function in h2.cpp for little-endian
@@ -22,7 +50,7 @@ uint64_t combine_bytes(unsigned char *buf, size_t len) {
         total_value |= (uint64_t) current_byte << (i * 8);
     }
 
-    printf("Bytes kombiniert: %llu, 0x%08llx\n", total_value, total_value);
+    /* printf("Bytes kombiniert: %llu, 0x%08llx\n", total_value, total_value); */
     return total_value;
 }
 
@@ -30,7 +58,7 @@ uint64_t combine_bytes(unsigned char *buf, size_t len) {
 #define LIST_POINTER 1
 
 
-int read_pointer(unsigned char *buf, size_t len) {
+int read_pointer(unsigned char *buf, size_t len, size_t *pointer_destination_byte, size_t *pointer_destination_size, size_t *words_amount) {
     /*
     capnproto pointer definition things:
     - rightmost 2 bits: type, 0 = struct pointer, 1 = list pointer
@@ -54,46 +82,68 @@ int read_pointer(unsigned char *buf, size_t len) {
     uint64_t pointer_value = combine_bytes(buf, len);
     // just the two rightmost bits
     uint8_t pointer_type = pointer_value & 0b11;
-    printf("pointer-typ: %d\n", pointer_type);
+
+    
+    printf("Pointer-Typ: ");
+    if (pointer_type == 0) {
+        uint8_t pointer_effects[] = {FAT, 33};
+        nice_print(pointer_effects, sizeof(pointer_effects), "STRUCT-POINTER\n");
+    } else if (pointer_type == 1) {
+        uint8_t pointer_effects[] = {FAT, 34};
+        nice_print(pointer_effects, sizeof(pointer_effects), "LISTEN-POINTER\n");
+    }
 
     // masks just the remains of the first byte till byte 3
     int offset = (pointer_value & 0xfffffffc) >> 2;
-    printf("offset: %d\n", offset);
+    printf("Offset: %d\n", offset);
+
+    // THIS IS NOT TO BE USED AS AN ABSOLUTE DESTINATION IN THE ENTIRE MESSAGE!!!! JUST COUNTING FROM THE START OF THE POINTER!!!!
+    *pointer_destination_byte = 8 + (offset * 8);
     
     if (pointer_type == STRUCT_POINTER) {
         // bytes 4-5
         int size = (pointer_value & 0xffff00000000) >> 32; 
+        *words_amount = (size_t) size;
         // bytes 6-7
-        uint16_t pointer_amount = (pointer_value & 0xffff000000000000) >> 48; 
+        uint16_t pointer_amount = (pointer_value & 0xffff000000000000) >> 48;
+        *pointer_destination_size = (size_t) pointer_amount * 8;
 
-        printf("größe des struct-pointers: %d words, %d pointer\n", size, pointer_amount);
+        printf("Größe: %d words, %d pointer\n", size, pointer_amount);
 
     }
 
     if (pointer_type == LIST_POINTER) {
         // 3 rightmost bits of byte 4
-        int size = (pointer_value & 0x0700000000) >> 32;
+        int size_code = (pointer_value & 0x0700000000) >> 32;
+        int element_size = 0;
 
+        // element size: one byte
+        // i will not encode the entire table right now, so the value is ONLY set to work for the test payload
+        if (size_code == 2) element_size = 1;
+
+       
         // rest of byte 4-byte 7
         uint32_t element_count = (pointer_value & 0xfffffff800000000) >> 35;
+        *pointer_destination_size = (size_t) element_count * element_size;
         
-        printf("größe des listen-pointers: code — %d , %d elementanzahl\n", size, element_count);
+        printf("Code: %d, Elementanzahl: %d\n", element_size, element_count);
     }
 
     // maybe i should have FUCKING SHIFTED IT BEFORE APPLYING THE BITMASKS
 
-    return 1;
+    return 0;
 }
 
 int read_segment_table(unsigned char *buf, size_t len, size_t *used_bytes, uint64_t *segment_sizes_buf, size_t segment_sizes_buf_len) {
     if (len < 4) {
-        fprintf(stderr, "Segment-Tabelle kann nicht gelesen werden: Buffer muss mindestens 4 Bytes groß sein\n");
+        fprintf(stderr, "Segment-Tabelle kann nicht gelesen werden: Puffer muss mindestens 4 Bytes groß sein\n");
         return 1;
     }
 
     // there is always at least one segment in a messsage, even if the bytes add up to 0
     int segment_count = combine_bytes(buf, 4) + 1;
-    printf("%d Segment(e) gefunden!\n", segment_count);
+    
+    nice_print(heading_effects, sizeof(heading_effects), "%d Segment(e) gefunden!\n", segment_count);
 
     for (int i = 0; i < segment_count; i++) {
         int list_index = (i + 1) * 4;
@@ -106,8 +156,10 @@ int read_segment_table(unsigned char *buf, size_t len, size_t *used_bytes, uint6
         }
     }
 
+    printf("\n");
+
     *used_bytes = 4 + (segment_count * 4);
-    printf("Verwendete bytes bei der Segment-Tabelle: %zu\n", *used_bytes);
+    printf("Verwendete Bytes bei der Segment-Tabelle: %zu\n", *used_bytes);
 
     // if there's an uneven number of segments and used_bytes is not at a word boundary, 4 bytes of padding are added
     if (segment_count % 2 == 0) *used_bytes += 4;
@@ -121,28 +173,62 @@ int decode_message(unsigned char *buf, size_t len) {
     uint64_t segment_sizes_buf[256] = {};
 
     read_segment_table(buf, len, &segment_table_used_bytes, segment_sizes_buf, sizeof(segment_sizes_buf));
-    printf("\n\n");
-    printf("beginn des root-pointers: byte %d\n", segment_table_used_bytes);
-     printf("länge des root-pointers: IMMER 8 bytes/1 word\n\n");
+    printf("\n");
+    printf("Beginn des Root-Pointers: byte %zu\n", segment_table_used_bytes);
+    printf("Länge des Root-Pointers: IMMER 8 Bytes/1 Word\n\n");
 
     // the root pointer of the first segment is read
-    read_pointer(&buf[segment_table_used_bytes], 8);
+    size_t root_pointer_destination = 0;
+    size_t root_pointer_destination_size = 0;
+    size_t root_pointer_words = 0;
+    nice_print(heading_effects, sizeof(heading_effects), "Auslesen des Root-Pointers:\n");
+    read_pointer(&buf[segment_table_used_bytes], 8, &root_pointer_destination, &root_pointer_destination_size, &root_pointer_words);
+    root_pointer_destination += segment_table_used_bytes;
+   
+ 
+    printf("Sprung zu Byte %zu: Root-Struct\n", root_pointer_destination);
+    printf("Beginn der Pointer im Root-Struct: Byte %zu\n", root_pointer_destination + root_pointer_words * 8);
+    printf("\n");
+    
+    // next, read the pointers of the root struct
 
+    // 8 bytes per pointer
+    int pointer_amount = root_pointer_destination_size / 8;
+    nice_print(heading_effects, sizeof(heading_effects), "Auslesen des/der %d Pointer im Root-Struct:\n", pointer_amount);
+
+    for (int i = 0; i < pointer_amount; i++) {
+        size_t pointer_position = root_pointer_destination + i * 8;
+
+        size_t pointer_destination;
+        size_t pointer_destination_size;
+        size_t pointer_words;
+        printf("Pointer %d bei Byte %zu:\n", i, pointer_position);
+        read_pointer(&buf[pointer_position], 8, &pointer_destination, &pointer_destination_size, &pointer_words);
+
+        uint8_t content_effects[] = {CURSIVE, UNDERLINED, 35};
+        nice_print(content_effects, sizeof(content_effects), "\nInhalt des Pointers:\n");
+
+        // now the actual content of the pointers is read
+        hexdump(&buf[pointer_position + pointer_destination], pointer_destination_size);
+        printf("----------------------------------------------------------------------------------------\n\n");
+    }
+    
+    
 
     return 0;
 }
 
 int main() {
-    unsigned char bytes[] = {0x05, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00};
-    combine_bytes(bytes, sizeof(bytes));
+    // unsigned char bytes[] = {0x05, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00};
+    // combine_bytes(bytes, sizeof(bytes));
 
-    unsigned char struct_pointer[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00};
-    read_pointer(struct_pointer, sizeof(struct_pointer));
-    printf("\n\n");
+    // unsigned char struct_pointer[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00};
+    // read_pointer(struct_pointer, sizeof(struct_pointer));
+    // printf("\n\n");
 
-    unsigned char list_pointer[] = {0x05, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00};
-    read_pointer(list_pointer, sizeof(list_pointer));
-    printf("\n\n");
+    // unsigned char list_pointer[] = {0x05, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00};
+    // read_pointer(list_pointer, sizeof(list_pointer));
+    // printf("\n\n");
 
     /* this should decode a segment table with one element, the root pointer, a struct pointer and a list pointer*/
     unsigned char test_message[] = {0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00,
