@@ -189,6 +189,11 @@ int decode_message(unsigned char *buf, size_t len) {
     printf("Sprung zu Byte %zu: Root-Struct\n", root_pointer_destination);
     printf("Beginn der Pointer im Root-Struct: Byte %zu\n", root_pointer_destination + root_pointer_words * 8);
     printf("\n");
+
+    // for the connection_details payload: tunnelIsRemotelyManaged is a boolean directly in the struct payload
+    nice_print(heading_effects, sizeof(heading_effects), "Wert des ersten Worts im Root-Struct: ");
+    bool bit_set = buf[root_pointer_destination] & 0x01;
+    printf("%s\n\n", bit_set ? "true" : "false");
     
     // next, read the pointers of the root struct
 
@@ -197,7 +202,7 @@ int decode_message(unsigned char *buf, size_t len) {
     nice_print(heading_effects, sizeof(heading_effects), "Auslesen des/der %d Pointer im Root-Struct:\n", pointer_amount);
 
     for (int i = 0; i < pointer_amount; i++) {
-        size_t pointer_position = root_pointer_destination + i * 8;
+        size_t pointer_position = root_pointer_destination + root_pointer_words * 8 + i * 8;
 
         size_t pointer_destination;
         size_t pointer_destination_size;
@@ -234,7 +239,15 @@ int main() {
     unsigned char test_message[] = {0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00,
                                     0x05, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00,
                                     0x61, 0x62, 0x63, 0x00, 0x00, 0x00, 0x00, 0x00, 0xde, 0xad, 0xbe, 0xef, 0x00, 0x00, 0x00, 0x00};
+    
+    // this test payload adds actual values in the struct payload that dont have pointers
+    unsigned char connection_details[] = {
+        0x00, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00, 
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x82, 0x00, 0x00, 0x00, 
+        0x09, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, 0x5f, 0x3a, 0x9c, 0x1e, 0x7b, 0x24, 0x4d, 0x0a, 
+        0x9e, 0x61, 0xc8, 0x2f, 0x04, 0xb7, 0xd3, 0x59, 0x46, 0x52, 0x41, 0x00, 0x00, 0x00, 0x00, 0x00, 
+    };
 
 
-    decode_message(test_message, sizeof(test_message));
+    decode_message(connection_details, sizeof(connection_details));
 }
