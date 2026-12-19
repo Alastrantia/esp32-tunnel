@@ -57,8 +57,14 @@ uint64_t combine_bytes(unsigned char *buf, size_t len) {
 #define STRUCT_POINTER 0
 #define LIST_POINTER 1
 
+struct Pointer_Info {
+    size_t destination_byte; // CAREFUL: destination byte in buffer given to read_pointer, not absolute
+    size_t destination_size;
+    size_t words_amount;
+    bool type; // type 0: struct, type 1: list
+};
 
-int read_pointer(unsigned char *buf, size_t len, size_t *pointer_destination_byte, size_t *pointer_destination_size, size_t *words_amount) {
+int read_pointer(unsigned char *buf, size_t len, Pointer_Info *pointer) {
     /*
     capnproto pointer definition things:
     - rightmost 2 bits: type, 0 = struct pointer, 1 = list pointer
@@ -82,6 +88,7 @@ int read_pointer(unsigned char *buf, size_t len, size_t *pointer_destination_byt
     uint64_t pointer_value = combine_bytes(buf, len);
     // just the two rightmost bits
     uint8_t pointer_type = pointer_value & 0b11;
+    pointer->type = pointer_type;
 
     
     printf("Pointer-Typ: ");
@@ -98,15 +105,15 @@ int read_pointer(unsigned char *buf, size_t len, size_t *pointer_destination_byt
     printf("Offset: %d\n", offset);
 
     // THIS IS NOT TO BE USED AS AN ABSOLUTE DESTINATION IN THE ENTIRE MESSAGE!!!! JUST COUNTING FROM THE START OF THE POINTER!!!!
-    *pointer_destination_byte = 8 + (offset * 8);
+    pointer->destination_byte = 8 + (offset * 8);
     
     if (pointer_type == STRUCT_POINTER) {
         // bytes 4-5
         int size = (pointer_value & 0xffff00000000) >> 32; 
-        *words_amount = (size_t) size;
+        pointer->words_amount = (size_t) size;
         // bytes 6-7
         uint16_t pointer_amount = (pointer_value & 0xffff000000000000) >> 48;
-        *pointer_destination_size = (size_t) pointer_amount * 8;
+        pointer->destination_size = (size_t) pointer_amount * 8;
 
         printf("Größe: %d words, %d pointer\n", size, pointer_amount);
 
@@ -124,13 +131,52 @@ int read_pointer(unsigned char *buf, size_t len, size_t *pointer_destination_byt
        
         // rest of byte 4-byte 7
         uint32_t element_count = (pointer_value & 0xfffffff800000000) >> 35;
-        *pointer_destination_size = (size_t) element_count * element_size;
+        pointer->destination_size = (size_t) element_count * element_size;
         
         printf("Code: %d, Elementanzahl: %d\n", element_size, element_count);
     }
 
     // maybe i should have FUCKING SHIFTED IT BEFORE APPLYING THE BITMASKS
 
+    return 0;
+}
+
+// assumes the buffer starts at a struct pointer it can follow
+int read_struct(unsigned char *buf, int max_depth, int current_depth=0) {
+    if (current_depth > max_depth) {
+        fprintf(stderr, "Fehler: Maximale Tiefe von %d überschritten!\n", max_depth);
+        return 1;
+    }
+    
+    Pointer_Info pointer;
+    
+    nice_print(heading_effects, sizeof(heading_effects), "Auslesen des Struct-Pointers:\n");
+    read_pointer(buf, 8, &pointer);
+    
+    
+    if (pointer.type != STRUCT_POINTER) {
+        printf("Listen-Pointer erreicht!\n");
+        hexdump(&buf[pointer.destination_byte], pointer.destination_size);
+        return 0;
+    }
+    
+    printf("Sprung zu Byte %zu\n", pointer.destination_byte);
+    
+    if (pointer.words_amount != 0) {
+        printf("Größe des Struct-Payloads: %zu Bytes\n", pointer.words_amount * 8);
+        hexdump(&buf[pointer.destination_byte], pointer.words_amount * 8);
+    } else {
+        printf("Leerer Struct-Payload!\n");
+    }
+    
+    int pointer_amount = pointer.destination_size / 8;
+    
+    for (int i = 0; i < pointer_amount; i++) {
+        size_t pointer_position = pointer.destination_byte + pointer.words_amount * 8 + i * 8;
+        
+        read_struct(&buf[pointer_position], max_depth, current_depth + 1);
+    }
+    
     return 0;
 }
 
@@ -177,49 +223,7 @@ int decode_message(unsigned char *buf, size_t len) {
     printf("Beginn des Root-Pointers: byte %zu\n", segment_table_used_bytes);
     printf("Länge des Root-Pointers: IMMER 8 Bytes/1 Word\n\n");
 
-    // the root pointer of the first segment is read
-    size_t root_pointer_destination = 0;
-    size_t root_pointer_destination_size = 0;
-    size_t root_pointer_words = 0;
-    nice_print(heading_effects, sizeof(heading_effects), "Auslesen des Root-Pointers:\n");
-    read_pointer(&buf[segment_table_used_bytes], 8, &root_pointer_destination, &root_pointer_destination_size, &root_pointer_words);
-    root_pointer_destination += segment_table_used_bytes;
-   
- 
-    printf("Sprung zu Byte %zu: Root-Struct\n", root_pointer_destination);
-    printf("Beginn der Pointer im Root-Struct: Byte %zu\n", root_pointer_destination + root_pointer_words * 8);
-    printf("\n");
-
-    // for the connection_details payload: tunnelIsRemotelyManaged is a boolean directly in the struct payload
-    nice_print(heading_effects, sizeof(heading_effects), "Wert des ersten Worts im Root-Struct: ");
-    bool bit_set = buf[root_pointer_destination] & 0x01;
-    printf("%s\n\n", bit_set ? "true" : "false");
-    
-    // next, read the pointers of the root struct
-
-    // 8 bytes per pointer
-    int pointer_amount = root_pointer_destination_size / 8;
-    nice_print(heading_effects, sizeof(heading_effects), "Auslesen des/der %d Pointer im Root-Struct:\n", pointer_amount);
-
-    for (int i = 0; i < pointer_amount; i++) {
-        size_t pointer_position = root_pointer_destination + root_pointer_words * 8 + i * 8;
-
-        size_t pointer_destination;
-        size_t pointer_destination_size;
-        size_t pointer_words;
-        printf("Pointer %d bei Byte %zu:\n", i, pointer_position);
-        read_pointer(&buf[pointer_position], 8, &pointer_destination, &pointer_destination_size, &pointer_words);
-
-        uint8_t content_effects[] = {CURSIVE, UNDERLINED, 35};
-        nice_print(content_effects, sizeof(content_effects), "\nInhalt des Pointers:\n");
-
-        // now the actual content of the pointers is read
-        hexdump(&buf[pointer_position + pointer_destination], pointer_destination_size);
-        printf("----------------------------------------------------------------------------------------\n\n");
-    }
-    
-    
-
+    read_struct(&buf[segment_table_used_bytes], 5);
     return 0;
 }
 
@@ -236,18 +240,28 @@ int main() {
     // printf("\n\n");
 
     /* this should decode a segment table with one element, the root pointer, a struct pointer and a list pointer*/
-    unsigned char test_message[] = {0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00,
-                                    0x05, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00,
-                                    0x61, 0x62, 0x63, 0x00, 0x00, 0x00, 0x00, 0x00, 0xde, 0xad, 0xbe, 0xef, 0x00, 0x00, 0x00, 0x00};
+    // unsigned char test_message[] = {0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00,
+    //                                 0x05, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00,
+    //                                 0x61, 0x62, 0x63, 0x00, 0x00, 0x00, 0x00, 0x00, 0xde, 0xad, 0xbe, 0xef, 0x00, 0x00, 0x00, 0x00};
     
     // this test payload adds actual values in the struct payload that dont have pointers
-    unsigned char connection_details[] = {
-        0x00, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00, 
+    // unsigned char connection_details[] = {
+    //     0x00, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00, 
+    //     0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x82, 0x00, 0x00, 0x00, 
+    //     0x09, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, 0x5f, 0x3a, 0x9c, 0x1e, 0x7b, 0x24, 0x4d, 0x0a, 
+    //     0x9e, 0x61, 0xc8, 0x2f, 0x04, 0xb7, 0xd3, 0x59, 0x46, 0x52, 0x41, 0x00, 0x00, 0x00, 0x00, 0x00, 
+    // };
+
+    // this one is a :union with ConnectionDetails and ConnectionError
+    // this particular example happens to be ConnectionDetails because byte 16-17 are set to 1
+    unsigned char union_details_error[] = {
+        0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00, 
         0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x82, 0x00, 0x00, 0x00, 
         0x09, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, 0x5f, 0x3a, 0x9c, 0x1e, 0x7b, 0x24, 0x4d, 0x0a, 
         0x9e, 0x61, 0xc8, 0x2f, 0x04, 0xb7, 0xd3, 0x59, 0x46, 0x52, 0x41, 0x00, 0x00, 0x00, 0x00, 0x00, 
     };
 
 
-    decode_message(connection_details, sizeof(connection_details));
+    decode_message(union_details_error, sizeof(union_details_error));
 }
