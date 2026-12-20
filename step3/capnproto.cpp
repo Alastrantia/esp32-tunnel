@@ -14,7 +14,12 @@ uint8_t heading_effects[] = {FAT, UNDERLINED, 32};
 
 // i want nicer console outputs so this function wraps strings in ANSI codes
 // this is a form of procrastination
-void nice_print(uint8_t *type_array, size_t type_array_size, const char* string,  ...) {
+void nice_print(uint8_t *type_array, size_t type_array_size, int indent, const char* string,  ...) {
+    // please don't print more than one line in one call
+    for (int tab = 0; tab < indent; tab++) {
+        printf("    ");
+    }
+    
     for (size_t i = 0; i < type_array_size; i++) {
         // ANSI end code is usually ANSI start code + 20, except for colors
         printf("\033[%dm", type_array[i]);
@@ -90,19 +95,8 @@ int read_pointer(unsigned char *buf, size_t len, Pointer_Info *pointer) {
     uint8_t pointer_type = pointer_value & 0b11;
     pointer->type = pointer_type;
 
-    
-    printf("Pointer-Typ: ");
-    if (pointer_type == 0) {
-        uint8_t pointer_effects[] = {FAT, 33};
-        nice_print(pointer_effects, sizeof(pointer_effects), "STRUCT-POINTER\n");
-    } else if (pointer_type == 1) {
-        uint8_t pointer_effects[] = {FAT, 34};
-        nice_print(pointer_effects, sizeof(pointer_effects), "LISTEN-POINTER\n");
-    }
-
     // masks just the remains of the first byte till byte 3
     int offset = (pointer_value & 0xfffffffc) >> 2;
-    printf("Offset: %d\n", offset);
 
     // THIS IS NOT TO BE USED AS AN ABSOLUTE DESTINATION IN THE ENTIRE MESSAGE!!!! JUST COUNTING FROM THE START OF THE POINTER!!!!
     pointer->destination_byte = 8 + (offset * 8);
@@ -114,9 +108,6 @@ int read_pointer(unsigned char *buf, size_t len, Pointer_Info *pointer) {
         // bytes 6-7
         uint16_t pointer_amount = (pointer_value & 0xffff000000000000) >> 48;
         pointer->destination_size = (size_t) pointer_amount * 8;
-
-        printf("Größe: %d words, %d pointer\n", size, pointer_amount);
-
     }
 
     if (pointer_type == LIST_POINTER) {
@@ -132,8 +123,6 @@ int read_pointer(unsigned char *buf, size_t len, Pointer_Info *pointer) {
         // rest of byte 4-byte 7
         uint32_t element_count = (pointer_value & 0xfffffff800000000) >> 35;
         pointer->destination_size = (size_t) element_count * element_size;
-        
-        printf("Code: %d, Elementanzahl: %d\n", element_size, element_count);
     }
 
     // maybe i should have FUCKING SHIFTED IT BEFORE APPLYING THE BITMASKS
@@ -142,7 +131,7 @@ int read_pointer(unsigned char *buf, size_t len, Pointer_Info *pointer) {
 }
 
 // assumes the buffer starts at a struct pointer it can follow
-int read_struct(unsigned char *buf, int max_depth, int current_depth=0) {
+int read_struct(unsigned char *buf, int max_depth, int current_depth=0, int byte_offset=0) {
     if (current_depth > max_depth) {
         fprintf(stderr, "Fehler: Maximale Tiefe von %d überschritten!\n", max_depth);
         return 1;
@@ -150,31 +139,35 @@ int read_struct(unsigned char *buf, int max_depth, int current_depth=0) {
     
     Pointer_Info pointer;
     
-    nice_print(heading_effects, sizeof(heading_effects), "Auslesen des Struct-Pointers:\n");
+    nice_print(heading_effects, sizeof(heading_effects), current_depth, "Auslesen des Pointers:\n");
     read_pointer(buf, 8, &pointer);
     
     
     if (pointer.type != STRUCT_POINTER) {
-        printf("Listen-Pointer erreicht!\n");
-        hexdump(&buf[pointer.destination_byte], pointer.destination_size);
+        unsigned char list_effects[] = {35}; // magenta
+        nice_print(list_effects, sizeof(list_effects), current_depth, "Listen-Pointer erreicht!\n");
+        hexdump(&buf[pointer.destination_byte], pointer.destination_size, current_depth);
         return 0;
     }
     
-    printf("Sprung zu Byte %zu\n", pointer.destination_byte);
+    unsigned char jump_effects[] = {36}; // cyan
+    nice_print(jump_effects, sizeof(jump_effects), current_depth, "Sprung zu Byte %zu\n", byte_offset + pointer.destination_byte);
     
     if (pointer.words_amount != 0) {
-        printf("Größe des Struct-Payloads: %zu Bytes\n", pointer.words_amount * 8);
-        hexdump(&buf[pointer.destination_byte], pointer.words_amount * 8);
+        unsigned char struct_size_effects[] = {34}; // blue
+        nice_print(struct_size_effects, sizeof(struct_size_effects), current_depth, "Größe des Struct-Payloads: %zu Bytes\n", pointer.words_amount * 8);
+        hexdump(&buf[pointer.destination_byte], pointer.words_amount * 8, current_depth);
     } else {
-        printf("Leerer Struct-Payload!\n");
+        unsigned char empty_payload_effects[] = {32}; // green
+        nice_print(empty_payload_effects, sizeof(empty_payload_effects), current_depth, "Leerer Struct-Payload!\n");
     }
     
     int pointer_amount = pointer.destination_size / 8;
     
     for (int i = 0; i < pointer_amount; i++) {
-        size_t pointer_position = pointer.destination_byte + pointer.words_amount * 8 + i * 8;
+        size_t pointer_position = pointer.destination_byte + pointer.words_amount * 8 + i * 8; 
         
-        read_struct(&buf[pointer_position], max_depth, current_depth + 1);
+        read_struct(&buf[pointer_position], max_depth, current_depth + 1, byte_offset + pointer_position);
     }
     
     return 0;
@@ -189,7 +182,7 @@ int read_segment_table(unsigned char *buf, size_t len, size_t *used_bytes, uint6
     // there is always at least one segment in a messsage, even if the bytes add up to 0
     int segment_count = combine_bytes(buf, 4) + 1;
     
-    nice_print(heading_effects, sizeof(heading_effects), "%d Segment(e) gefunden!\n", segment_count);
+    nice_print(heading_effects, sizeof(heading_effects), 0, "%d Segment(e) gefunden!\n", segment_count);
 
     for (int i = 0; i < segment_count; i++) {
         int list_index = (i + 1) * 4;
@@ -223,7 +216,7 @@ int decode_message(unsigned char *buf, size_t len) {
     printf("Beginn des Root-Pointers: byte %zu\n", segment_table_used_bytes);
     printf("Länge des Root-Pointers: IMMER 8 Bytes/1 Word\n\n");
 
-    read_struct(&buf[segment_table_used_bytes], 5);
+    read_struct(&buf[segment_table_used_bytes], 5, 0, segment_table_used_bytes);
     return 0;
 }
 
@@ -264,4 +257,5 @@ int main() {
 
 
     decode_message(union_details_error, sizeof(union_details_error));
+    
 }

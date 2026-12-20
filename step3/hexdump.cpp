@@ -1,5 +1,6 @@
 #include "hexdump.h"
 #include <cstdio>
+#include <cstdint>
 
 static char show_character(uint8_t data) {
     if (data >= 32 && data <= 126) {
@@ -9,7 +10,14 @@ static char show_character(uint8_t data) {
     }
 }
 
-void hexdump(unsigned char *buf, uint64_t len) {
+static void print_tab(int indent) {
+    for (int tab = 0; tab < indent; tab++) {
+        printf("    ");
+    }
+}
+
+void hexdump(unsigned char *buf, uint64_t len, uint8_t indent) {
+    print_tab(indent);
     int b = 0;
     uint64_t byte_counter = 0;
     uint8_t pack[16];
@@ -22,6 +30,7 @@ void hexdump(unsigned char *buf, uint64_t len) {
         if ((byte_counter % 16) == 0) {
             if (byte_counter != 0) {
                 printf("\n");
+                print_tab(indent);
             }
             printf("%08llx: ", byte_counter);
         }
