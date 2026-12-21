@@ -189,7 +189,7 @@ int read_struct(unsigned char *buf, int max_depth, int current_depth, int byte_o
         nice_print(struct_size_effects, sizeof(struct_size_effects), current_depth, "Größe des Struct-Payloads: %zu Bytes\n", pointer.words_amount * 8);
         hexdump(&buf[pointer.destination_byte], pointer.words_amount * 8, current_depth);
         
-        int status = add_capn_payload(&payload, &buf[pointer.destination_byte], pointer.destination_size, payload_counter, output_payloads, output_payloads_size);
+        int status = add_capn_payload(&payload, &buf[pointer.destination_byte], pointer.words_amount * 8, payload_counter, output_payloads, output_payloads_size);
         if (status != 0) return 1;
         
     } else {
@@ -208,12 +208,74 @@ int read_struct(unsigned char *buf, int max_depth, int current_depth, int byte_o
     return 0;
 }
 
+#define ERROR 0
+#define CONNECTION_DETAILS 1
+
 // to keep read_struct working for any capnproto payload, the cloudflared-specific parts will be moved out into wrapper functions
-int read_conn_response(Capn_Payload *buf, size_t len) {
-    Capn_Payload first_payload = buf[0];
-    unsigned char first_byte = first_payload.content[0];
+// like this one for ConnectionResponse
+
+/* Reference from cloudflared schema in cloudflared/tunnelrpc/proto/tunnelrpc.capnp
+struct ConnectionDetails @0xb5f39f082b9ac18a {
+    # identifier of this connection
+    uuid @0 :Data;
+    # airport code of the colo where this connection landed
+    locationName @1 :Text;
+    # tells if the tunnel is remotely managed
+    tunnelIsRemotelyManaged @2: Bool;
+}
     
-    printf("Diskriminante des ersten Payloads: %d\n", first_byte);
+struct ConnectionError @0xf5f383d2785edb86 {
+    cause @0 :Text;
+    # How long should this connection wait to retry in ns
+    retryAfter @1 :Int64;
+    shouldRetry @2 :Bool;
+}
+    
+struct ConnectionDetails @0xb5f39f082b9ac18a {
+    # identifier of this connection
+    uuid @0 :Data;
+    # airport code of the colo where this connection landed
+    locationName @1 :Text;
+    # tells if the tunnel is remotely managed
+    tunnelIsRemotelyManaged @2: Bool;
+}
+*/
+int read_conn_response(Capn_Payload *buf, size_t len) {
+    Capn_Payload conn_res_payload = buf[0];
+    uint16_t discriminant = combine_bytes(conn_res_payload.content, 2);
+    
+    printf("Response-Typ: ");
+    printf((discriminant == 0) ? "error\n" : (discriminant == 1) ? "ConnectionDetails\n" : "Unbekannt\n");
+    
+    if (discriminant == CONNECTION_DETAILS) {
+        Capn_Payload conn_details_payload = buf[1];
+        bool remotely_managed = conn_details_payload.content[0] & 0x01;
+        
+        printf("remotely-managed: %s\n", (remotely_managed == 1) ? "true" : "false");
+        
+        Capn_Payload uuid = buf[2];
+        
+        printf("uuid: ");
+        for (size_t i = 0; i < uuid.len; i++) {
+            printf("%02x", uuid.content[i]);
+        }
+        printf("\n");
+        
+        Capn_Payload location_name = buf[3];
+        printf("locationName: %.*s\n", (int) location_name.len, location_name.content);
+        
+    } else if (discriminant == 0) {
+        
+        Capn_Payload conn_error_payload = buf[1];
+        uint64_t retry_after = combine_bytes(conn_error_payload.content, 8);
+        
+        printf("retry-after: %llu\n", retry_after);
+        bool shouldRetry = conn_error_payload.content[8] & 0x01;
+        printf("should-retry: %s\n", shouldRetry ? "true" : "false");
+        
+        Capn_Payload cause = buf[2];
+        printf("cause: %.*s\n", (int) cause.len, cause.content);
+    }
     return 0;
 }
 
@@ -310,15 +372,33 @@ int main() {
 
     // this one is a :union with ConnectionDetails and ConnectionError
     // this particular example happens to be ConnectionDetails because byte 16-17 are set to 1
-    unsigned char union_details_error[] = {
+    unsigned char union_details[] = {
         0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 
         0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00, 
         0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x82, 0x00, 0x00, 0x00, 
         0x09, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, 0x5f, 0x3a, 0x9c, 0x1e, 0x7b, 0x24, 0x4d, 0x0a, 
         0x9e, 0x61, 0xc8, 0x2f, 0x04, 0xb7, 0xd3, 0x59, 0x46, 0x52, 0x41, 0x00, 0x00, 0x00, 0x00, 0x00, 
     };
-
-
-    decode_message(union_details_error, sizeof(union_details_error));
     
+    // another one with the result ConnectionDetails just to be sure
+    unsigned char union_details_2[] = {
+    0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x4a, 0x00, 0x00, 0x00,
+    0x09, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, 0xab, 0xde, 0xfa, 0xfa, 0xfa, 0xfa, 0xea, 0xaa,
+    0xa1, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x44, 0x4f, 0x47, 0x00, 0x00, 0x00, 0x00, 0x00,
+};
+    
+    // this time ConnectionError, still ConnectionResponse
+    unsigned char union_error[] = {
+        0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01, 0x00,
+        0x7b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x01, 0x00, 0x00, 0x00, 0x7a, 0x00, 0x00, 0x00, 0x73, 0x6b, 0x69, 0x62, 0x69, 0x64, 0x69, 0x20,
+        0x74, 0x6f, 0x69, 0x6c, 0x65, 0x74, 0x00, 0x00,
+    };
+    
+    decode_message(union_details, sizeof(union_details));
+    decode_message(union_details_2, sizeof(union_details_2));
+    decode_message(union_error, sizeof(union_error));
 }
