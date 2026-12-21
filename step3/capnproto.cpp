@@ -2,6 +2,7 @@
 #include <cstdio>
 #include "hexdump.h"
 #include <cstdarg>
+#include <cstring>
 
 // ANSI effect numbers
 // my personal selection of useful ones
@@ -130,14 +131,40 @@ int read_pointer(unsigned char *buf, size_t len, Pointer_Info *pointer) {
     return 0;
 }
 
+struct Capn_Payload {
+    size_t len;
+    unsigned char content[256];
+};
+
+// add payload to given array of out-payloads with checks and everything
+int add_capn_payload(Capn_Payload *payload, unsigned char *payload_buf, size_t payload_size, size_t *payload_counter, Capn_Payload *output_payloads, size_t output_payloads_size) {
+    if (*payload_counter >= output_payloads_size) {
+        fprintf(stderr, "Zu viele (%zu) Payloads: kein Platz mehr im payload-output-array (Größe: %zu)\n", *payload_counter, output_payloads_size);
+        return 1;
+    }
+    
+    if (payload_size > sizeof(payload->content)) {
+        fprintf(stderr, "Payload (%zu Bytes) zu groß für Capn_Payload (max. %zu Bytes)!\n", payload_size, sizeof(payload->content[0]));
+        return 1;
+    }
+    
+    payload->len = payload_size;
+    memcpy(payload->content, payload_buf, payload_size);
+    
+    output_payloads[*payload_counter] = *payload;
+    *payload_counter += 1;
+    return 0;
+}
+
 // assumes the buffer starts at a struct pointer it can follow
-int read_struct(unsigned char *buf, int max_depth, int current_depth=0, int byte_offset=0) {
+int read_struct(unsigned char *buf, int max_depth, int current_depth, int byte_offset, Capn_Payload *output_payloads, size_t output_payloads_size, size_t *payload_counter) {
     if (current_depth > max_depth) {
         fprintf(stderr, "Fehler: Maximale Tiefe von %d überschritten!\n", max_depth);
         return 1;
     }
     
     Pointer_Info pointer;
+    Capn_Payload payload;
     
     nice_print(heading_effects, sizeof(heading_effects), current_depth, "Auslesen des Pointers:\n");
     read_pointer(buf, 8, &pointer);
@@ -147,6 +174,10 @@ int read_struct(unsigned char *buf, int max_depth, int current_depth=0, int byte
         unsigned char list_effects[] = {35}; // magenta
         nice_print(list_effects, sizeof(list_effects), current_depth, "Listen-Pointer erreicht!\n");
         hexdump(&buf[pointer.destination_byte], pointer.destination_size, current_depth);
+        
+        int status = add_capn_payload(&payload, &buf[pointer.destination_byte], pointer.destination_size, payload_counter, output_payloads, output_payloads_size);
+        if (status != 0) return 1;
+        
         return 0;
     }
     
@@ -157,6 +188,10 @@ int read_struct(unsigned char *buf, int max_depth, int current_depth=0, int byte
         unsigned char struct_size_effects[] = {34}; // blue
         nice_print(struct_size_effects, sizeof(struct_size_effects), current_depth, "Größe des Struct-Payloads: %zu Bytes\n", pointer.words_amount * 8);
         hexdump(&buf[pointer.destination_byte], pointer.words_amount * 8, current_depth);
+        
+        int status = add_capn_payload(&payload, &buf[pointer.destination_byte], pointer.destination_size, payload_counter, output_payloads, output_payloads_size);
+        if (status != 0) return 1;
+        
     } else {
         unsigned char empty_payload_effects[] = {32}; // green
         nice_print(empty_payload_effects, sizeof(empty_payload_effects), current_depth, "Leerer Struct-Payload!\n");
@@ -167,10 +202,29 @@ int read_struct(unsigned char *buf, int max_depth, int current_depth=0, int byte
     for (int i = 0; i < pointer_amount; i++) {
         size_t pointer_position = pointer.destination_byte + pointer.words_amount * 8 + i * 8; 
         
-        read_struct(&buf[pointer_position], max_depth, current_depth + 1, byte_offset + pointer_position);
+        read_struct(&buf[pointer_position], max_depth, current_depth + 1, byte_offset + pointer_position, output_payloads, output_payloads_size, payload_counter);
     }
     
     return 0;
+}
+
+// to keep read_struct working for any capnproto payload, the cloudflared-specific parts will be moved out into wrapper functions
+int read_conn_response(Capn_Payload *buf, size_t len) {
+    Capn_Payload first_payload = buf[0];
+    unsigned char first_byte = first_payload.content[0];
+    
+    printf("Diskriminante des ersten Payloads: %d\n", first_byte);
+    return 0;
+}
+
+void debug_payloads(Capn_Payload *buf, size_t len) {
+    printf("Anzahl der Payloads: %zu\n\n", len);
+    for (size_t i = 0; i < len; i++) {
+        printf("Länge des %zu-ten payloads: %zu\n", i + 1, buf[i].len);
+        printf("Inhalt: ");
+        hexdump(buf[i].content, (uint64_t) buf[i].len);
+        printf("\n");
+    }
 }
 
 int read_segment_table(unsigned char *buf, size_t len, size_t *used_bytes, uint64_t *segment_sizes_buf, size_t segment_sizes_buf_len) {
@@ -216,7 +270,16 @@ int decode_message(unsigned char *buf, size_t len) {
     printf("Beginn des Root-Pointers: byte %zu\n", segment_table_used_bytes);
     printf("Länge des Root-Pointers: IMMER 8 Bytes/1 Word\n\n");
 
-    read_struct(&buf[segment_table_used_bytes], 5, 0, segment_table_used_bytes);
+    Capn_Payload output_payloads[16];
+    size_t output_payloads_size = sizeof(output_payloads) / sizeof(output_payloads[0]);
+    size_t payload_counter = 0;
+    
+    read_struct(&buf[segment_table_used_bytes], 5, 0, segment_table_used_bytes, output_payloads, output_payloads_size, &payload_counter);
+    
+    // printf("Debugging - Gelesene Payloads: \n");
+    // debug_payloads(output_payloads, payload_counter);
+    
+    read_conn_response(output_payloads, payload_counter);
     return 0;
 }
 
