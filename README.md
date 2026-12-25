@@ -2,7 +2,6 @@
 ![Hackatime Badge](https://hackatime-badge.hackclub.com/U0CJKMW2HCN/esp32-tunnel)
 
 a functional HTTP/2 client written in C++ with mbedTLS and POSIX sockets :)
-I will continue developing on this branch while `main` is under review for PHANTOM so I don't break anything
 
 ### Demo
 <details>

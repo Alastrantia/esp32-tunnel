@@ -301,20 +301,52 @@ void read_call(Capn_Payload *buf, size_t len) {
     
 }
 
-const char* read_message_type(uint16_t type) {
+const char* message_type_str(uint16_t type) {
     if (type > 13) {
-        return "Unbekannter Typ";
+        return "Unbekannter Message-Typ";
     }
     
-    const char* types[] = {"unimplemented", "abort", "call", "return", "finish", "resolve", "release", "obsoleteSave", "bootstrap", "obsoleteDelete", "provide", "accept", "join", "disembargo"};
+    const char* types[] = {"unimplemented", "abort", "call", "return", "finish", "resolve", "release",
+         "obsoleteSave", "bootstrap", "obsoleteDelete", "provide", "accept", "join", "disembargo"};
     return types[type];
+}
+
+const char* return_type_str(uint16_t type) {
+    if (type > 5) {
+        return "Unbekannter Return-Typ";
+    }
+    
+    const char* types[] = {"results", "exception", "canceled",
+         "resultsSentElsewhere", "takeFromOtherQuestion", "acceptFromThirdParty"};
+    return types[type];
+}
+
+void read_return(Capn_Payload *buf, size_t len) {
+    Capn_Payload message_payload = buf[0];
+    uint32_t answer_id = combine_bytes(message_payload.content, 4);
+    printf("Answer-ID: %d\n", answer_id);
+    
+    
+    // NASTY: field has a default value, meaning this is not the value directly, but XOR of the default......
+    // 1 = false, 0 = true
+    bool release_param_caps = message_payload.content[4] & 0x01;
+    printf("Release-Param-Caps: %s\n", release_param_caps ? "false" : "true");
+    
+    uint16_t discriminant = combine_bytes(&message_payload.content[6], 2);
+    printf("Diskriminante: %d\n", discriminant);
+    printf("Typ als String: %s\n", return_type_str(discriminant));
+    
+    // if its a result, i will just BLINDLY assume its a ConnectionResponse
+    if (discriminant == 0) {
+        read_conn_response(&buf[1], len - 1);
+    }
 }
 
 int read_message_response(Capn_Payload *buf, size_t len) {
     Capn_Payload message_payload = buf[0];
     uint16_t message_type = combine_bytes(message_payload.content, 2);
     
-    printf("Message-Typ: %s\n", read_message_type(message_type));
+    printf("Message-Typ: %s\n", message_type_str(message_type));
     
     // incase its a bootstrap message
     if (message_type == 8) {
@@ -323,6 +355,8 @@ int read_message_response(Capn_Payload *buf, size_t len) {
         printf("Question-ID: %d\n", question_id);
     } else if (message_type == 2) {
         read_call(&buf[1], len - 1);
+    } else if (message_type == 3) {
+        read_return(&buf[1], len - 1);
     }
     return 0;
 }
@@ -384,7 +418,7 @@ int decode_message(unsigned char *buf, size_t len) {
     size_t output_payloads_size = sizeof(output_payloads) / sizeof(output_payloads[0]);
     size_t payload_counter = 0;
     
-    read_struct(&buf[segment_table_used_bytes], 5, 0, segment_table_used_bytes, output_payloads, output_payloads_size, &payload_counter);
+    read_struct(&buf[segment_table_used_bytes], 10, 0, segment_table_used_bytes, output_payloads, output_payloads_size, &payload_counter);
     
     /*
     printf("Debugging - Gelesene Payloads: \n");
@@ -467,9 +501,33 @@ int main() {
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     };
     
+    
+    // Message -> Return -> Payload -> (return of registerConnection) -> ConnectionResponse -> ConnectionDetails
+    // its a bit nested but this is getting more similar to something the cf edge would actually send over the network
+    unsigned char return_rpc_message[] = {
+        0x00, 0x00, 0x00, 0x00, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00,
+        0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01, 0x00,
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00,
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00,
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x82, 0x00, 0x00, 0x00,
+        0x09, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, 0x5f, 0x3a, 0x9c, 0x1e, 0x7b, 0x24, 0x4d, 0x0a,
+        0x9e, 0x61, 0xc8, 0x2f, 0x04, 0xb7, 0xd3, 0x59, 0x46, 0x52, 0x41, 0x00, 0x00, 0x00, 0x00, 0x00,
+    };
+    
+    // shortened to end at the first Return payload for testing + different values
+    // unsigned char return_rpc_message_2[] = {
+    //     0x00, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00,
+    //     0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01, 0x00,
+    //     0x78, 0x56, 0x34, 0x12, 0x03, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    //     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    // };
+    
     // decode_message(union_details, sizeof(union_details));
     // decode_message(union_details_2, sizeof(union_details_2));
     // decode_message(union_error, sizeof(union_error));
     // decode_message(bootstrap_rpc_message, sizeof(bootstrap_rpc_message));
-    decode_message(call_rpc_message, sizeof(call_rpc_message));
+   //  decode_message(call_rpc_message, sizeof(call_rpc_message));
+   decode_message(return_rpc_message, sizeof(return_rpc_message));
 }
