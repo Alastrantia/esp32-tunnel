@@ -165,6 +165,24 @@ int make_struct_pointer(int32_t offset_words, uint16_t words_amount, int pointer
     return 0;
 }
 
+int make_list_pointer(int32_t offset_words, uint8_t element_size_code, uint32_t element_amount, unsigned char *buf, size_t len) {
+    if (len != 8) { fprintf(stderr, "Puffer muss 8 Bytes groß sein!\n"); return 1; }    
+    if (offset_words > 0x1fffffff || offset_words < -0x20000000) { fprintf(stderr, "Offset passt nicht in 2 3/4 Bytes und kann nicht enkodiert werden\n"); return 1; }
+    if (element_size_code > 0b111) { fprintf(stderr, "Element-Größen-Code passt nicht in 3 bits!!\n"); return 1; }
+    if (element_amount > 0x1fffffff) { fprintf(stderr, "Element-Amount größer als 29 bits!\n"); return 1; }
+    
+    int32_t first_four_bytes = (offset_words << 2);
+    first_four_bytes |= 0b01; // its a LIST POINTER
+    synth_bytes(first_four_bytes, 4, buf);
+    
+    // contain element size code and amount of elements
+    int32_t second_four_bytes = (element_amount << 3);
+    second_four_bytes |= element_size_code;
+    synth_bytes(second_four_bytes, 4, &buf[4]);
+    
+    return 0;
+}
+
 /*
 root pointer comes after segment table; segment table:
     - 4 bytes for the size of the table - 1
@@ -189,7 +207,7 @@ int make_segment_table(uint32_t segment_amount, uint32_t *segment_sizes, unsigne
     return 0;
 }
 
-int make_bootstrap_payload(unsigned char *bootstrap_buf, size_t len) {
+int make_bootstrap_payload(uint8_t *bootstrap_buf, size_t len) {
     if (len != 48) { fprintf(stderr, "Puffer muss 48 Bytes groß sein!\n"); return 1; }
     
     // create the segment table and root pointer
@@ -216,7 +234,70 @@ int make_bootstrap_payload(unsigned char *bootstrap_buf, size_t len) {
     synth_bytes(0, 8, &bootstrap_buf[used_bytes]);
     
     return 0;
-};
+}
+
+// very similar creation procedure to make_bootstrap_payload
+int make_call_payload(uint8_t *bootstrap_buf, size_t len) {
+    if (len != 112) { fprintf(stderr, "Puffer muss 112 Bytes groß sein!\n"); return 1; }
+    
+    // 13 instead of 5 since the Call Struct is bigger than the Bootstrap one
+    uint32_t segment_sizes[] = {13};
+    size_t used_bytes;
+    make_segment_table(1, segment_sizes, bootstrap_buf, len, &used_bytes);
+    make_struct_pointer(0, 1, 1, &bootstrap_buf[used_bytes], 8);
+    used_bytes += 8;
+    
+    uint16_t discriminant = 2; // line 245 rpc.capnp
+    synth_bytes(discriminant, 2, &bootstrap_buf[used_bytes]);
+    used_bytes += 8;
+    
+    make_struct_pointer(0, 3, 3, &bootstrap_buf[used_bytes], 8);
+    used_bytes += 8;
+    
+    uint32_t question_id = 1;
+    synth_bytes(question_id, 4, &bootstrap_buf[used_bytes]);
+    used_bytes += 4;
+    
+    uint16_t method_id = 2;
+    synth_bytes(method_id, 2, &bootstrap_buf[used_bytes]);
+    used_bytes += 4;
+    // the id uses only 2 bytes but the interface id still only starts at byte 8 in the payload so i add another two
+    
+    uint64_t interface_id = 0xf71695ec7fe85497;
+    synth_bytes(interface_id, 8, &bootstrap_buf[used_bytes]);
+    used_bytes += 8;
+    
+    used_bytes += 8;
+    
+    make_struct_pointer(2, 1, 1, &bootstrap_buf[56], 8);
+    
+    // skip the empty sections and continue at byte 80
+    used_bytes = 80;
+    
+    // next, create a MessageTarget, 4 bytes for importedCap, line 963 rpc.capnp
+    uint32_t import_id = 0;
+    synth_bytes(import_id, 4, &bootstrap_buf[used_bytes]);
+    used_bytes += 4;
+    
+    // want: promisedAnswer, not importedCap
+    uint16_t target_discriminant = 1;
+    synth_bytes(target_discriminant, 2, &bootstrap_buf[used_bytes]);
+    // this is the last value in the payload, so it is filled to the next word boundary
+    used_bytes += 4;
+    
+    // point directly to the struct that follows
+    make_struct_pointer(0, 1, 1, &bootstrap_buf[used_bytes], 8);
+    used_bytes += 8;
+    
+    question_id = 7;
+    synth_bytes(question_id, 4, &bootstrap_buf[used_bytes]);
+    // this is the last value in the payload, so it is filled to the next word boundary
+    used_bytes += 8;
+    
+    // create a null pointer for the List of Ops
+    synth_bytes(0, 8, &bootstrap_buf[used_bytes]);
+    return 0;
+}
 
 struct Capn_Payload {
     size_t len;
@@ -668,8 +749,19 @@ int main() {
     // hexdump(out_buf, 8);
     // make_struct_pointer(1000, 2, 3, out_buf, 8);
     // hexdump(out_buf, 8);
-    uint8_t bootstrap_buf[48];
-    make_bootstrap_payload(bootstrap_buf, sizeof(bootstrap_buf));
-    hexdump(bootstrap_buf, sizeof(bootstrap_buf));
-    decode_message(bootstrap_buf, sizeof(bootstrap_buf));
+    
+    // uint8_t bootstrap_buf[48];
+    // make_bootstrap_payload(bootstrap_buf, sizeof(bootstrap_buf));
+    // hexdump(bootstrap_buf, sizeof(bootstrap_buf));
+    // decode_message(bootstrap_buf, sizeof(bootstrap_buf));
+    
+    // uint8_t call_buf[112];
+    // memset(call_buf, 0, sizeof(call_buf));
+    // make_call_payload(call_buf, sizeof(call_buf));
+    // hexdump(call_buf, sizeof(call_buf));
+    // decode_message(call_buf, sizeof(call_buf));
+    
+    uint8_t list_buf[8];
+    make_list_pointer(1, 2, 16, list_buf, 8);
+    hexdump(list_buf, 8);
 }
